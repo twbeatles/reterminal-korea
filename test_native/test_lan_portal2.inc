@@ -158,7 +158,8 @@ void test_backup_export_import_roundtrip_and_rejects() {
       {"{\"format\":\"kdash-backup\",\"version\":1,\"location\":{\"nx\":999}}", "location.nx"},
       {"{\"format\":\"kdash-backup\",\"version\":1,\"location\":{\"nx\":60.5}}", "location.nx"},
       {"{\"format\":\"kdash-backup\",\"version\":1,\"watchlist\":[\"12345:KRX\"]}", "watchlist"},
-      {"{\"format\":\"kdash-backup\",\"version\":1,\"watchlist\":[\"005930:KRX\",\"005930:NXT\"]}", "watchlist"},
+      {"{\"format\":\"kdash-backup\",\"version\":1,\"watchlist\":[\"005930\",\"005930\"]}", "watchlist"},
+      {"{\"format\":\"kdash-backup\",\"version\":1,\"watchlist\":[\"005930:KRX\",\"005930:KRX\"]}", "watchlist"},
       {"{\"format\":\"kdash-backup\",\"version\":1,\"watchlist\":[\"005930\",\"000660\",\"035420\",\"005380\",\"000270\"]}", "watchlist"},
       {"{\"format\":\"kdash-backup\",\"version\":1,\"providers\":{\"fsc\":\"yes\"}}", "providers"},
   };
@@ -167,6 +168,14 @@ void test_backup_export_import_roundtrip_and_rejects() {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(r.body, c.expect), c.text);
     TEST_ASSERT_FALSE_MESSAGE(h.HasPendingSave(), c.text);
   }
+  // 다른 시장의 같은 종목은 허용한다(행 편집기와 동일 정책).
+  Response cross = imp("{\"format\":\"kdash-backup\",\"version\":1,"
+                       "\"watchlist\":[\"005930:KRX\",\"005930:NXT\"]}");
+  TEST_ASSERT_EQUAL(200, cross.status);
+  TEST_ASSERT_TRUE(h.HasPendingSave());
+  TEST_ASSERT_EQUAL(2, (int)h.Pending().watch_count);
+  TEST_ASSERT_EQUAL((int)Market::Nxt, (int)h.Pending().watchlist[1].market);
+  h.CompleteSave(true);
   // 일부 구역만 담긴 백업은 그 구역만 바꾼다. 비밀 이름이 들어 있어도 무시된다(적용 안 함).
   const char* partial =
       "{\"format\":\"kdash-backup\",\"version\":1,\"device\":{\"rotate_minutes\":3},"

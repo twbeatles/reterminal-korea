@@ -259,12 +259,21 @@ int64_t NextNetworkWakeUtc(const AppState& st, int64_t now_utc, bool usb) {
   return best;
 }
 
+void MarkLinkDown(AppState& st, Provider p, int64_t now_utc) {
+  ProviderStatus& s = st.providers[(int)p];
+  s.last_attempt_utc = now_utc;
+  // Keep last_outcome truthful (this cycle did fail) without spending the
+  // server retry budget: attempts/retry_after_utc are untouched, so recovery
+  // is gated only by pre-existing server backoff, never by link flaps.
+  if (s.last_outcome == Outcome::Ok) s.last_outcome = Outcome::ProviderError;
+}
+
 void MarkNetworkUnavailable(AppState& st, int64_t now_utc, bool usb) {
   Provider due[(int)Provider::Count];
   const int n = DueProviders(st, now_utc, usb, due, (int)Provider::Count);
   for (int i=0; i<n; ++i)
     if (due[i] != Provider::Sht40)
-      MarkResult(st, due[i], Outcome::ProviderError, now_utc, usb, -1, 0);
+      MarkLinkDown(st, due[i], now_utc);
 }
 
 ui::Page PrevPage(ui::Page p) {

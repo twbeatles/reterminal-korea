@@ -372,7 +372,8 @@ void FetchKis(Pass& p) {
       batch.Add(i, Outcome::ProviderError, false);  // this symbol only
       continue;
     }
-    static char auth[1100], appkey[kMaxKeyLen + 16], appsecret[kMaxKeyLen + 16];
+    // Bearer prefix(22B) + token 상한 + NUL 여유. 토큰은 kKisTokenCap을 넘지 않음이 보장된다.
+    static char auth[kKisTokenCap + 32], appkey[kMaxKeyLen + 16], appsecret[kMaxKeyLen + 16];
     snprintf(auth, sizeof(auth), "authorization: Bearer %s", p.kis.token);
     snprintf(appkey, sizeof(appkey), "appkey: %s", keys.kis_app_key);
     snprintf(appsecret, sizeof(appsecret), "appsecret: %s", keys.kis_app_secret);
@@ -417,7 +418,7 @@ void FetchKis(Pass& p) {
                            kMaxRequestsPerPass)) {
     char url[kUrlCap];
     if (endpoints::KisIndexUrl("0001", url, sizeof(url))) {
-      static char auth[1100], appkey[kMaxKeyLen + 16], appsecret[kMaxKeyLen + 16];
+      static char auth[kKisTokenCap + 32], appkey[kMaxKeyLen + 16], appsecret[kMaxKeyLen + 16];
       snprintf(auth, sizeof(auth), "authorization: Bearer %s", p.kis.token);
       snprintf(appkey, sizeof(appkey), "appkey: %s", keys.kis_app_key);
       snprintf(appsecret, sizeof(appsecret), "appsecret: %s", keys.kis_app_secret);

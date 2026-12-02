@@ -92,7 +92,14 @@ int64_t NextWakeUtc(const AppState& st, int64_t now_utc, bool usb);
 
 // A local sensor becoming due must not turn on the Wi-Fi radio.
 int64_t NextNetworkWakeUtc(const AppState& st, int64_t now_utc, bool usb);
-// Connection failure is one failed attempt for each due network provider.
+// Records a link-level failure for one provider: the attempt time is noted for
+// observability, but the server retry budget (attempts, retry_after_utc) is
+// left alone, so the next pass retries immediately once the link is back.
+// A dead link is not a server verdict (ISSUE-002).
+void MarkLinkDown(AppState& st, sched::Provider p, int64_t now_utc);
+
+// Connection failure marks each due network provider link-down (see above);
+// server backoff state is preserved, never consumed by link outages.
 void MarkNetworkUnavailable(AppState& st, int64_t now_utc, bool usb);
 
 // Button mapping: short prev/next/refresh; long => portal (never duplicated).

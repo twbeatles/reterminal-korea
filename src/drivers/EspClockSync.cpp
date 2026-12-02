@@ -10,6 +10,7 @@
 
 #include "../boot/SerialLog.h"
 #include "ClockBootstrap.h"
+#include "Watchdog.h"
 #include "Pcf8563_esp32.h"
 
 namespace kdash {
@@ -44,10 +45,19 @@ class EspClockPlatform : public clock::IClockPlatform {
     // API verified in the installed ESP-IDF esp_sntp.h; this notification
     // follows an actual SNTP update, unlike checking an RTC-seeded epoch.
     sntp_set_time_sync_notification_cb(NtpSynchronized);
-    configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+    // configTime restarts the SNTP client: call it once. Repeating it on
+    // every retry would reset the client's backoff and postpone the sync.
+    static bool sntp_begun = false;
+    if (!sntp_begun) {
+      configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+      sntp_begun = true;
+    }
     const uint32_t start = millis();
     while (g_ntp_notifications.load(std::memory_order_relaxed) == before &&
-           (uint32_t)(millis() - start) < 15000) delay(200);
+           (uint32_t)(millis() - start) < 15000) {
+      wdt::Feed();  // 최대 15초 대기: 와치독은 살리고 타임아웃으로 정상 종료한다
+      delay(200);
+    }
     epoch = (int64_t)time(nullptr);
     return g_ntp_notifications.load(std::memory_order_relaxed) != before &&
            epoch >= KDASH_BUILD_EPOCH;

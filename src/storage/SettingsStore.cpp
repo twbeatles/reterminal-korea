@@ -207,8 +207,14 @@ Validation ParseWatchlist(const char* text, WatchItem* out, size_t cap,
     }
     Validation v = ValidateWatchItem(item, market);
     if (v != Validation::Ok) return v;
+    // 같은 (종목, 시장) 쌍의 중복을 거부한다. 다른 시장의 같은 종목
+    // (예: KRX와 NXT)은 허용한다. 모든 입력 경로의 단일 검사 지점.
+    const Market mk = MarketFrom(market);
+    for (size_t k = 0; k < n; k++)
+      if (memcmp(tmp[k].symbol, item, kMaxSymbolLen) == 0 && tmp[k].market == mk)
+        return Validation::BadWatchlist;
     memcpy(tmp[n].symbol, item, kMaxSymbolLen + 1);
-    tmp[n].market = MarketFrom(market);
+    tmp[n].market = mk;
     n++;
     if (*end == '\0') break;
     tok = end + 1;

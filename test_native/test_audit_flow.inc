@@ -109,8 +109,11 @@ void test_local_due_does_not_connect_radio() {
   app::MarkResult(st,Provider::AirKorea,Outcome::AuthError,now-60,true,-1,0);  // 하루 뒤 재시도 대기
   st.providers[(int)Provider::AirKorea].last_attempt_utc=0;
   app::MarkNetworkUnavailable(st,now,true);
+  // ISSUE-002: 링크 실패는 시도 시각만 기록하고 서버 재시도 예산을 소모하지 않는다.
   TEST_ASSERT_EQUAL((int)Outcome::ProviderError,(int)st.providers[(int)Provider::KmaNow].last_outcome);
-  TEST_ASSERT_TRUE(st.providers[(int)Provider::KmaNow].retry_after_utc>now);
+  TEST_ASSERT_EQUAL_INT64(0,st.providers[(int)Provider::KmaNow].retry_after_utc);
+  TEST_ASSERT_EQUAL_INT(0,st.providers[(int)Provider::KmaNow].attempts);
+  TEST_ASSERT_EQUAL_INT64(now,st.providers[(int)Provider::KmaNow].last_attempt_utc);
   TEST_ASSERT_EQUAL_INT64(0,st.providers[(int)Provider::Sht40].last_attempt_utc);
   TEST_ASSERT_EQUAL_INT64(0,st.providers[(int)Provider::AirKorea].last_attempt_utc);
 }

@@ -753,6 +753,7 @@ Response PortalHandler::HandleSave(const Request& req) {
     char list[kMaxWatchlist * 16 + 1];
     size_t used = 0;
     const char* seen[kMaxWatchlist];
+    int seen_mkt[kMaxWatchlist] = {0};
     size_t n = 0;
     for (size_t i = 0; i < kMaxWatchlist; i++) {
       char sn[16], mn[16];
@@ -762,13 +763,17 @@ Response PortalHandler::HandleSave(const Request& req) {
       if (!*sym) continue;
       int m = 0;
       if (!ParseInt(field(mn), 0, 2, m)) return Render(200, "관심종목 오류: 시장");
+      // 같은 (종목, 시장) 쌍의 중복을 거부한다(ParseWatchlist와 동일 정책).
       for (size_t k = 0; k < n; k++)
-        if (strcmp(seen[k], sym) == 0) return Render(200, "관심종목 오류: 같은 종목이 두 번 있습니다");
+        if (strcmp(seen[k], sym) == 0 && seen_mkt[k] == m)
+          return Render(200, "관심종목 오류: 같은 종목이 두 번 있습니다");
       if (strlen(sym) != kMaxSymbolLen) return Render(200, "관심종목 오류: 종목 코드는 6자리 숫자입니다");
       int w = snprintf(list + used, sizeof(list) - used, "%s%s:%s", n ? "," : "", sym, kMarkets[m]);
       if (w < 0 || used + (size_t)w >= sizeof(list)) return Render(200, "관심종목 오류");
       used += (size_t)w;
-      seen[n++] = sym;
+      seen[n] = sym;
+      seen_mkt[n] = m;
+      n++;
     }
     list[used] = '\0';
     if (settings::ParseWatchlist(list, c.watchlist, kMaxWatchlist, c.watch_count) != settings::Validation::Ok)

@@ -1,5 +1,7 @@
 # BUILD — 재현 빌드·테스트 절차
 
+2026-12-02 3차례 감사 후속: Python 208개 PASS(3 skipped)·C++ 166개 PASS, 타깃 빌드 RAM 78,396 B / Flash 1,981,682 B([ADR 0035](adr/0035-audit-2026-12-02-fixes.md), 감사 기록 PROJECT_AUDIT.md·PROJECT_AUDIT_PERF.md·PROJECT_AUDIT_ROUND3.md). 루프 패스당 RunCycle 1회 제한, 링크 실패 예산 분리, LAN Wi-Fi 시험 중 폴링, 와치독 급식 4곳, SNTP 1회 초기화, 관심종목 중복 정책 통일, CA 감시 테스트를 반영했다. 실기 검증(전력·패널·포털 E2E)은 미검증 경계로 남긴다.
+
 2026-11-16 기기 문서 재조사 후속: Python 209개·C++ 155개 PASS, 타깃 빌드 RAM 78,468 B / Flash 1,977,234 B([증거](../evidence/device-docs-audit-2026-11-16/summary.md), [ADR 0032](adr/0032-device-document-audit.md)). 공식 저장소 변경 점검은 `python tools/check_upstream.py`로 한다(E1001 관련 파일이 바뀌면 exit 1, 네트워크 오류는 exit 2).
 
 2026-11-16 감사 후속: [실행 보고](../evidence/audit-2026-11-16/summary.md), [ADR 0031](adr/0031-audit-2026-11-16-runtime-fixes.md). 주요 4건과 추가 공백을 조치했으며 최신 테스트·업로드 결과와 실기 미검증 경계는 이 보고를 따른다. Linux CI에 `pio run -e reterminal_e1001`을 추가했다.

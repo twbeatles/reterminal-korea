@@ -846,6 +846,7 @@ void test_fsc_due_gate(void) {
 #include "test_audit_20261116.inc"
 #include "test_device_docs_20261116.inc"
 #include "test_fast_refresh.inc"
+#include "test_audit_20261202.inc"
 
 int main(int argc, char** argv) {
   (void)argc;
@@ -1011,5 +1012,11 @@ int main(int argc, char** argv) {
   RUN_TEST(test_fast_refresh_caps_and_cycle);
   RUN_TEST(test_settings_v5_fast_refresh_roundtrip_and_migration);
   RUN_TEST(test_fast_refresh_backup_roundtrip);
+  RUN_TEST(test_pass_arbiter_single_cycle_per_pass);
+  RUN_TEST(test_link_down_preserves_retry_budget);
+  RUN_TEST(test_kis_token_oversize_is_error_not_truncation);
+  RUN_TEST(test_solar_terms_cover_range);
+  RUN_TEST(test_watchlist_pair_duplicates);
+  RUN_TEST(test_watchlist_row_editor_allows_cross_market);
   return UNITY_END();
 }

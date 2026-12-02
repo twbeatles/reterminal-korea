@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../../include/Config.h"
+#include "../drivers/Watchdog.h"
 #include "NetPolicy.h"
 #include "BodyReader.h"
 
@@ -51,7 +52,9 @@ class EspBodyStream : public IBodyStream {
     return client_ ? client_->read(out, count) : -1;
   }
   uint32_t milliseconds() override { return millis(); }
-  void idle() override { delay(2); }
+  // Slow bodies keep this loop inside the pass budget for seconds: feed the
+  // watchdog here so a dripping server ends in a timeout, never a reset.
+  void idle() override { wdt::Feed(); delay(2); }
  private:
   NetworkClient* client_;
 };

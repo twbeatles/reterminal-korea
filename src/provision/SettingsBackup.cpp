@@ -130,15 +130,7 @@ ImportResult ImportBackup(const char* json, Settings& inout, char* bad_field, si
       used += (size_t)snprintf(list + used, sizeof(list) - used, "%s%s", used ? "," : "", t);
     }
     list[used] = '\0';
-    // 같은 종목 중복 거부.
-    for (size_t i = 0; i < arr.size(); i++)
-      for (size_t j = i + 1; j < arr.size(); j++) {
-        const char* a = arr[i].as<const char*>();
-        const char* b = arr[j].as<const char*>();
-        if (a && b && strncmp(a, b, kMaxSymbolLen) == 0) {
-          SetBad(bad_field, bad_cap, "watchlist"); return ImportResult::BadValue;
-        }
-      }
+    // 중복 검사는 ParseWatchlist가 (종목, 시장) 쌍 단위로 수행한다(포털과 동일 정책).
     if (settings::ParseWatchlist(list, c.watchlist, kMaxWatchlist, c.watch_count) != Validation::Ok) {
       SetBad(bad_field, bad_cap, "watchlist"); return ImportResult::BadValue;
     }

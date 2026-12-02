@@ -5,7 +5,7 @@ pipelines:
     - step:
         name: host-tests-preview-scan
         script:
-          - pip install pytest pillow
+          - pip install pytest pillow cryptography
           - python -m pytest host/tests -q
           - python tools/mutation_check.py
           - python tools/soak_report.py test/fixtures/soak_ok.log

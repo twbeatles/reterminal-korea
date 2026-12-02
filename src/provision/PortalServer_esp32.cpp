@@ -225,11 +225,19 @@ bool StartLanServer(LanPortal::Impl& m) {
 }
 
 // 새 Wi-Fi로 바꾸는 저장: 20초 접속 시험(블로킹). 휴대폰은 이 동안 끊긴다(응답은 이미 나갔다).
-bool SwitchWifiTest(const Settings& candidate) {
+// AP 경로(ConnectTest)와 같이 시험 중에도 서버를 폴링하고 닫힘 요청이면 중단한다(ISSUE-003).
+// 인터페이스가 내려간 동안은 accept가 실패하므로 폴링은 무해하다.
+bool SwitchWifiTest(const Settings& candidate, BoundedServer& server,
+                    PortalHandler& handler) {
   WiFi.disconnect(false, false);
   WiFi.begin(candidate.wifi_ssid, candidate.wifi_secret);
   const uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) { wdt::Feed(); delay(10); }
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
+    wdt::Feed();
+    server.Poll();
+    if (handler.Closed()) return false;
+    delay(10);
+  }
   return WiFi.status() == WL_CONNECTED;
 }
 }  // namespace
@@ -324,8 +332,9 @@ LanEvent LanPortal::Poll(const char* status_line) {
   if (m.handler->HasPendingSave()) {
     const Settings& pending = m.handler->Pending();
     const bool wifi_changed = m.handler->PendingWifiChanged();
+    // 시험 중 폴링을 위해 성공/실패가 확정된 뒤에 서버를 닫는다(ISSUE-003).
+    bool ok = !wifi_changed || SwitchWifiTest(pending, *m.server, *m.handler);
     if (wifi_changed) m.server->close();
-    bool ok = !wifi_changed || SwitchWifiTest(pending);
     ok = ok && SaveSettingsVerified(*m.storage, *m.current, pending);
     m.handler->CompleteSave(ok);
     if (ok) return LanEvent::Saved;

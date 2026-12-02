@@ -7,6 +7,7 @@
 
 #include "../boot/SerialLog.h"
 #include "../drivers/Pmic.h"
+#include "../drivers/Watchdog.h"
 #include "WifiSupervisor.h"
 
 namespace kdash {
@@ -59,7 +60,10 @@ bool ConnectWifi(const Settings& s) {
   // A keep-alive attempt already in flight is awaited, not restarted (G-4).
   const uint32_t start = millis();
   if (!g_sup.AttemptInFlight(start)) StartConnect(s, false, pmic::UsbAttached());
-  while (WiFi.status() != WL_CONNECTED && millis() - start < kWifiAttemptTimeoutMs) delay(200);
+  while (WiFi.status() != WL_CONNECTED && millis() - start < kWifiAttemptTimeoutMs) {
+    wdt::Feed();  // 최대 20초 대기: 와치독은 살리고 타임아웃으로 정상 종료한다
+    delay(200);
+  }
   const wl_status_t st = WiFi.status();
   // Diagnostics only: status code, RSSI and elapsed time. SSID/password are never logged.
   if (st == WL_CONNECTED) {

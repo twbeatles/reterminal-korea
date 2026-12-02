@@ -33,6 +33,7 @@
 #include "app/Coordinator.h"
 #include "app/CycleRunner.h"
 #include "app/PageRotation.h"
+#include "app/PassArbiter.h"
 #include "boot/SerialLog.h"
 #include "boot/SettingsLoader.h"
 #include "drivers/Battery.h"
@@ -71,6 +72,7 @@ int g_jitter_slot = 0;
 uint32_t g_last_pass_ms = 0;
 constexpr uint32_t kPassEveryMs = 30 * 1000;  // due check cadence (USB idle)
 ButtonDecoder g_buttons;
+app::PassArbiter g_arbiter;  // at most one RunCycle per loop() pass (ISSUE-001)
 bool g_suppress_buttons = false;
 uint8_t g_last_button_mask = 0;
 uint64_t g_last_health_ms = 0;
@@ -178,6 +180,7 @@ void setup() {
 
 void loop() {
   wdt::Feed();
+  g_arbiter.NextPass();  // a fresh pass may serve exactly one RunCycle
 #ifdef KDASH_DEV_STABILITY_SELFTEST
   StabilitySelftest();
 #endif
@@ -197,7 +200,9 @@ void loop() {
   }
   if (!g_suppress_buttons) {
     const ButtonEvent event = g_buttons.Feed({millis(), pressed});
-    if (event != ButtonEvent::None) {
+    // The button block runs first every pass, so arbitration never drops a
+    // decoded event; later triggers defer to the next pass instead.
+    if (g_arbiter.ServeIf(event != ButtonEvent::None)) {
       KDASH_LOG.printf("button: event=%u page_before=%u\n", (unsigned)event,
                        (unsigned)g_state.page);
       power::SetCyclePending(true);
@@ -210,8 +215,11 @@ void loop() {
     }
   } else if (!pressed) { g_suppress_buttons = false; g_buttons.Reset(); }
   // 같은 Wi-Fi 설정 포털(Always 모드 자동 열기, 요청 처리). 코드 변경/새로고침 요청이면 한 번 그린다.
-  const portal::LanTick lan = portal::TickLanPortal(g_state, g_nvs, usb);
-  if (lan != portal::LanTick::None) {
+  // TickLanPortal consumes queued actions, so it is skipped whole once a cycle
+  // already ran this pass; the next pass polls again (nothing is lost).
+  portal::LanTick lan = portal::LanTick::None;
+  if (g_arbiter.Available()) lan = portal::TickLanPortal(g_state, g_nvs, usb);
+  if (g_arbiter.ServeIf(lan != portal::LanTick::None)) {
     power::SetCyclePending(true);
     app::RunCycle(power::CycleWake::Button,
                   lan == portal::LanTick::Refresh ? ButtonEvent::ShortKey0 : ButtonEvent::None,
@@ -219,7 +227,7 @@ void loop() {
     g_last_pass_ms = millis();
   }
   // 생활 <-> 시장 자동 순환 (USB 전원일 때만, 사람이 누르지 않아도).
-  if (usb) {
+  if (usb && g_arbiter.Available()) {
     app::RotationInput rot;
     rot.device = &g_state.settings.device;
     rot.page = g_state.page;
@@ -242,7 +250,8 @@ void loop() {
       if (!d.change)
         KDASH_LOG.printf("rotate: hold page=%u kst_hour=%d\n", (unsigned)g_state.page, rot.kst_hour);
     }
-    if (d.change) {
+    // Rotation decisions are pure recomputation, so deferring one pass is lossless.
+    if (g_arbiter.ServeIf(d.change)) {
       KDASH_LOG.printf("rotate: page %u -> %u\n", (unsigned)g_state.page, (unsigned)d.next);
       g_state.page = d.next;
       g_state.redraw_requested = true;
@@ -252,7 +261,9 @@ void loop() {
       g_last_pass_ms = millis();
     }
   }
-  if ((uint32_t)(millis() - g_last_pass_ms) >= kPassEveryMs) {
+  // The timer is wall-clock based: skipping a pass keeps g_last_pass_ms, so the
+  // due check simply fires on the next pass.
+  if (g_arbiter.ServeIf((uint32_t)(millis() - g_last_pass_ms) >= kPassEveryMs)) {
     g_last_pass_ms = millis();
     power::SetCyclePending(true);
     app::RunCycle(power::CycleWake::Timer, ButtonEvent::None, g_state, g_snap,

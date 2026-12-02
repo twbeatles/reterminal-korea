@@ -1,354 +1,264 @@
-# Project Audit
+# Project Audit — K-Dash E1001
 
-> **2026-11-16 조치 현황:** 아래 본문은 수정 전 감사 기록으로 보존한다. ISSUE-015~018 및 G-1~3/G-5/G-6의 코드·문서 조치와 G-4의 공유 복원 경로 테스트·펌웨어 CI를 추가했다. 모든 SDK/실기 조합 테스트 완료를 뜻하지 않는다. 최신 실행 결과·플래싱·남은 물리 검증은 [후속 보고](evidence/audit-2026-11-16/summary.md), 설계 결정은 [ADR 0031](docs/adr/0031-audit-2026-11-16-runtime-fixes.md)을 따른다.
-
-| 항목 | 조치 및 검증 범위 |
-|---|---|
-| ISSUE-015 | 신뢰하는 시스템 시계 재적용 제거, RTC 최초 시드 1회 제한, 새 NTP만 RTC 기록. 밀리초 시계 120회 회귀 및 실기 카운터 로그. 24시간 정확도는 별도 검증. |
-| ISSUE-016 | 수면 직전 칩/USB/OTG 재확인 후 충전 허용·read-back. 실패 시 30초 wake. 모의 레지스터 오류 검사, USB 탈착·충전 전류 실측은 미완료. |
-| ISSUE-017 | 실제 공유 복원 함수에서 설정 저장이면 시작 화면 적용. 캐시/공급자 상태·일반 wake 페이지 보존 및 CRC 실패 원자성 회귀. 실기 페어링 저장 UI는 미완료. |
-| ISSUE-018 | USB 자동 시계 전용 연결의 블로킹·첫 사이클 중복 연결 제거. 자동 10회·수동/배터리 경로 회귀. |
-| G-1 | 내용 해시·갱신 UTC를 RTC CRC 블롭 v2에 보존. 일반 수면 최대15분 문서 정정. 배터리 수명/전류 미측정. |
-| G-2 | 시간 예산으로 미전송된 요청을 deferred로 처리. 다종목 중간 소진/성공값 보존 회귀. |
-| G-3 | 다음 해 NoData 재요청 하루 제한. API 실제 공개 일정은 미확인. |
-| G-4 | 시계·충전 포트 및 실제 복원 조합 회귀, Linux 타깃 빌드 CI 추가. Wi-Fi/WebServer/패널 SDK 전체 자동 실기 검증은 잔여 한계. |
-| G-5 | 최대 길이 설정/4종목 캐시 용량 회귀, 실제 파티션 대조, 부팅 NVS 통계. 파편화/다른 namespace 무제한 증가 보장은 없음. |
-| G-6 / §6 | AP 연결 시험 저장 조건·수면 전 충전 허용·실제 수면 주기·공휴일 주석 수정. |
-
-- 감사일: 2026-11-16
-- 대상: `main` @ `aaca78f` (K-Dash E1001 펌웨어 `1.0.0`)
-- 범위: 기능 구현·런타임 안정성. 코드는 수정하지 않았다.
-- 이전 감사(2026-11-12, ISSUE-001~014)는 모두 조치되어 [ADR 0026](docs/adr/0026-audit-2026-11-12-fixes.md)에 기록돼 있다. 그 본문은 Git 이력(`432fdf6`의 `PROJECT_AUDIT.md`)에 남아 있다. ADR이 예전 번호를 참조하므로 이번 이슈는 **ISSUE-015부터** 번호를 잇는다.
+- 대상: Seeed reTerminal E1001 전용 펌웨어 (ESP32-S3, 800×480 ePaper, Arduino/PlatformIO)
+- 감사일: 2026-12-02 (런타임 검증은 Host 빌드 기준, 실기 검증 불가)
+- 원칙: 코드 수정 없음. 반증된 문제는 제외하고, 근거 있는 문제만 기록한다.
+- 참고: 저장소에 2026-11-16자 감사 파일이 이미 있었으나, 본 문서는 이번 세션의 독립 감사 결과로 새로 작성한다.
 
 ## 1. Executive Summary
 
-**전체 상태.** 코드 품질과 방어 수준이 높다. 순수 C++ 코어와 ESP32 어댑터가 분리돼 있고, 설정·캐시는 이중 슬롯 + CRC + read-back으로 저장하며, 요청 예산·백오프·인증 차단·워치독·크래시 가드가 모두 구현돼 있다. 호스트 테스트는 전부 통과했다(Python 204개, C++ 144개).
+전체 상태: 펌웨어 핵심 경로(설정 저장, NVS 이중 슬롯, 인증서 고정 HTTPS, 인증 차단/재시도 정책, 와치독/안전모드)는 방어적으로 설계되어 있다.
+Host 테스트 206개가 통과한다(`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest host/tests -q` → `206 passed, 3 skipped`).
+데이터 손상/유실로 직결되는 결함은 발견되지 않았다. 단, 단일 스레드 `loop()`에서 전체 갱신 사이클이 연속 실행되는 구조 때문에
+USB 전원 상태에서 버튼·포털 응답이 길게 지연되는 점이 가장 현실적인 사용성 리스크다.
 
-**전체 위험도: 낮음~중간.** Critical·High 이슈는 찾지 못했다. 남은 문제 4건은 모두 Medium이며, 호스트 테스트가 닿지 않는 **ESP32 어댑터 계층과 그 조합 경로**에 몰려 있다.
+가장 중요한 문제 3개:
 
-**가장 중요한 문제**
+1. [ISSUE-001] `loop()` 내 `RunCycle` 연쇄 호출 — 버튼/포털 응답이 최대 수십 초 지연된다 (Medium/Confirmed).
+2. [ISSUE-002] Wi-Fi 장애 시 모든 due 공급자에 `ProviderError`를 기록해 재시도 예산을 소모한다 (Medium/Confirmed).
+3. [ISSUE-003] LAN 포털의 Wi-Fi 전환 테스트 20초 동안 HTTP 서버가 무응답이다 (Low/Confirmed).
 
-| ID | 요약 | 우선순위 | 신뢰도 |
-|---|---|---|---|
-| ISSUE-015 | USB 상시 구동 중 사이클마다 시스템 시계의 소수 초를 버려 시계가 시간당 약 1분 늦어지고, 그 값으로 하드웨어 RTC까지 덮어쓴다 | Medium | Likely |
-| ISSUE-016 | 충전 보호가 "충전 중단" 상태로 배터리 구동·수면에 들어가면, USB를 다시 꽂아도 기기가 깰 때까지(저전압 모드 최대 24시간) 충전이 재개되지 않는다 | Medium | Likely |
-| ISSUE-017 | 기기 설정만 저장하면 재부팅 뒤 기기 탭에 머문다. `시작 화면` 설정이 적용되지 않고 자동 순환도 버튼을 누를 때까지 시작되지 않는다 | Medium | Confirmed |
-| ISSUE-018 | 시계 미검증 + 저장된 Wi-Fi 접속 불가(USB) 상태에서 30초마다 20초씩 루프가 막혀 버튼(포털 열기 포함) 입력이 유실된다 | Medium | Likely |
-
-**데이터 손상/유실 가능성.** 설정·캐시·달력 저장 경로에서 손상이나 유실로 이어지는 결함은 찾지 못했다. 다만 ISSUE-015는 정상인 PCF8563 RTC 시각을 늦어진 값으로 덮어쓴다. NTP가 닿으면 약 1시간 안에 교정되지만, NTP가 장기간 막히면 누적된다.
-
-**가장 먼저 수정할 영역.** `src/drivers/EspClockSync.cpp`의 시각 적용 조건(ISSUE-015). 다음은 수면 진입 전 충전 상태 복구(ISSUE-016).
+데이터 손상/유실 가능성: 낮다. 설정·런타임·캘린더 저장은 이중 슬롯 + read-back 검증 + 일일 쓰기 상한(48회/30분 스로틀)으로 보호된다.
+가장 먼저 수정할 영역: `src/main.cpp`의 `loop()` 스케줄링(연쇄 `RunCycle` 호출 구조)과 `MarkNetworkUnavailable`의 링크-실패/서버-실패 구분이다.
 
 ## 2. Project Understanding
 
-### 2.1 목적
+### 프로젝트 목적
 
-Seeed reTerminal E1001(ESP32-S3, 800×480 흑백 전자잉크) 한 대가 서버 없이 공공 API를 HTTPS로 직접 조회해 생활·시장·달력·기기 4개 탭을 그리고, USB에서는 상시 구동, 배터리에서는 Deep Sleep으로 동작하는 펌웨어다. 금융은 읽기 전용 시세만 다룬다.
+서버·PC 없이 E1001 단독으로 동작하는 한국어 전자잉크 대시보드. 기상청·에어코리아·수출입은행·금융위원회·한국투자증권 공공 API를
+기기에서 직접 호출해 생활/시장/달력/기기 4개 화면을 표시한다. 금융은 읽기 전용 시세만 다루고, 주문·계좌·자동매매는 금지된다(AGENTS.md).
 
-### 2.2 주요 entrypoint
+### 주요 entrypoint
 
-| Entrypoint | 위치 | 역할 |
-|---|---|---|
-| `setup()` / `loop()` | [src/main.cpp](src/main.cpp) | 부팅 조립, 버튼·포털·자동 순환·30초 주기 사이클 |
-| `app::RunCycle` | [src/app/CycleRunner.cpp](src/app/CycleRunner.cpp) | 한 사이클 오케스트레이션(호스트·실기 공용) |
-| `portal::OpenPortal` / `TickLanPortal` | [src/provision/PortalRunner.cpp](src/provision/PortalRunner.cpp) | AP·LAN 설정 포털 |
-| `pio test -e host_native`, `tools/run_native_tests.py` | [test_native/test_core.cpp](test_native/test_core.cpp) | C++ 코어 테스트 |
-| `python -m pytest host/tests` | [host/tests/](host/tests/) | Python 오라클·도구 테스트 |
+- `src/main.cpp` — `setup()`: 로그, 와치독(`wdt::Begin`, 90초), RTC 리셋 추적, NVS 로드, `boot::LoadSettings`,
+  `power::RestoreRuntime`, Wi-Fi 선행 연결(USB), `app::RunCycle(FirstBoot)`.
+  `loop()`: 와치독 급식 → 충전 상태 확인 → `MaintainWifi` → 버튼 처리 → LAN 포털 틱 → 자동 화면 순환 → 30초 주기 타이머 패스.
+- `src/app/CycleRunner.cpp` — `RunCycle(reason, event, ...)`: `PlanCycle` → (필요시) 포털 → 센서 → Wi-Fi/NTP → `RunFetchPass`
+  → 달력 갱신 → 렌더 → 체크포인트 → (배터리) Deep Sleep. 전체 패스 예산 `kCycleWorkMs = 60초`.
 
-### 2.3 핵심 모듈
+### 핵심 모듈
 
-| 계층 | 모듈 | 책임 |
-|---|---|---|
-| 계획 | `power/CyclePlanner`, `app/Coordinator`, `power/Schedule` | wake 사유 → Wi-Fi/렌더/수면 계획, 공급자별 due·백오프·인증 차단 |
-| 수집 | `app/Fetcher`, `app/RequestBudget`, `app/SymbolBatch`, `providers/*`, `net/HttpTransport`, `net/BodyReader` | 공급자 호출, 요청 예산, 종목 부분 실패 집계, 파싱 |
-| 달력 | `app/CalendarRefresh`, `providers/HolidayService`, `domain/Calendar` | 공휴일 연도표, 장 상태 |
-| 저장 | `storage/SlotStore`, `SettingsStore`, `RuntimeStore`, `CalendarStore`, `power/RtcPersistence` | NVS 이중 슬롯, RTC 메모리 보존 |
-| 설정 | `provision/PortalHandler`, `PortalServer*`, `PortalAuth`, `SettingsBackup` | 폼 검증, 페어링·세션·CSRF, 저장 |
-| 표시 | `ui/ViewModel`, `Renderer`, `FramePresenter`, `drivers/EpdPanel` | 화면 구성, 변경 시에만 갱신 |
-| 하드웨어 | `drivers/EspClockSync`, `Pmic`, `Battery`, `Watchdog`, `net/WifiConnector`, `power/SleepController` | 시계, 충전, 워치독, Wi-Fi, 수면 |
+- `src/app/`: `Coordinator`(스케줄/백오프/게이트), `Fetcher`(공급자별 HTTP 호출), `CycleRunner`, `CalendarRefresh`,
+  `EspCyclePlatform`(보드 어댑터), `PageRotation`, `SymbolBatch`, `RequestBudget`.
+- `src/providers/`: KMA/에어코리아/EXIM/금융위/KIS 파서 + `ProviderJson`(ArduinoJson 필터 파싱) + `ResultCodes`(API 내부 코드 판정).
+- `src/storage/`: `SettingsCodec`(버전별 스키마 v2~v5 + 의미 검증), `SlotStore`(이중 슬롯 + generation + CRC),
+  `RuntimeStore`(체크포인트, 일 48회 상한), `CalendarStore`, `NvsStorage`(Preferences 래퍼).
+- `src/provision/`: `PortalHandler`(폼 검증/저장), `PortalAuth`(6자리 페어링 코드 + 세션), `RequestGuard`(Host/Origin 검사),
+  `PortalServer_esp32`(요청 크기 제한 + AP/LAN 서버), `SettingsBackup`(비밀 제외 백업).
+- `src/power/`: `CyclePlanner`(안전모드/저전력/포털 진입 결정), `RtcPersistence`(RTC NOINIT 복원), `SleepController`,
+  `ChargeProtection`, `BatteryPolicy`.
+- `src/net/`: `HttpTransport`(CA 고정 TLS, 단일 시도, 15초 타임아웃, 64KB 상한), `BodyReader`(bounded chunked 리더),
+  `WifiSupervisor`(재연결 백오프), `NetPolicy`(허용 호스트).
+- `include/`: `Config.h`(상수·기본값), `IHttpClient`/`IStorage`/`IClock` 등 포트 인터페이스(Host 테스트 가능 구조).
 
-### 2.4 데이터 저장 방식
+### 데이터 저장 방식
 
-- **NVS(`kdash` 네임스페이스):** `set.a/b`(설정), `run.a/b`(스냅샷 + 공급자 상태), `cal.a/b`(공휴일 표). 세대 번호 + CRC 이중 슬롯에 쓰고 read-back으로 확인한다.
-- **RTC NOINIT 메모리:** 스냅샷, 공급자 상태, KIS 토큰, 현재 페이지, 마지막 렌더 CRC, 부팅·크래시 카운터. 전원 인가 리셋에서는 버린다.
-- **바인딩:** NVS 체크포인트와 RTC 블롭 모두 `settings_codec::DataFingerprint`(기기 설정 제외)에 묶여 있어, 데이터와 관련된 설정이 바뀌면 캐시를 버린다.
+- 설정: NVS 단일 네임스페이스 `kdash`, 키 `set.a/.b/.meta` 이중 슬롯 + 스키마 버전 + `SaveSettingsVerified` read-back 검증.
+- 런타임 스냅샷: `run.a/.b/.meta`, CRC + 지문(데이터 관련 설정 변경 시 무효화) + 30분 스로틀 + 일 48회 상한.
+- 달력: `cal.a/.b/.meta`, 연도별 공휴일표, 28일 TTL.
+- 휘발 상태(RTC NOINIT RAM): 렌더 CRC, KIS 토큰(플래시 미기록), 재시도 마감. 전원 차단 시 소멸한다.
 
-### 2.5 외부 의존성
+### 외부 의존성
 
-기상청, 에어코리아, 한국수출입은행, 금융위원회, 한국투자증권, 한국천문연구원 API(HTTPS, 내장 CA 번들, 허용 호스트 목록). NTP 3곳. 라이브러리는 ArduinoJson 7.4.3 하나다.
+- 공공 API 6종(data.go.kr 4종 + 수출입은행 + KIS) + NTP. 모두 HTTPS(CA 번들 고정, 리다이렉트 금지, 인증서 검증 우회 없음).
+- KIS 토큰: 발급 1분 1회 제한을 65초 가드로 준수, 토큰 무효 시 패스당 1회 재발급.
+- 플랫폼: `espressif32@8.0.0` 고정, ArduinoJson 7.4.3, 보드 `seeed_xiao_esp32s3`.
 
-### 2.6 핵심 실행 흐름
+### 핵심 실행 흐름
 
-```
-setup() → LoadSettings(NVS→dev→기본) → RestoreRuntime(NVS→RTC) → RunCycle(FirstBoot|Timer|Button)
-
-RunCycle
-  → SyncClock(RTC) → PlanCycle(wake, 버튼, 시계, 배터리, due)
-  → [포털] OpenPortal → PortalHandler 검증 → SaveSettingsVerified(SlotStore) → 재부팅
-  → [네트워크] ConnectWifi → SyncClock(NTP) → RunFetchPass
-        → DueProviders → Fetch*(Get/Post, 예산) → pj::* 파서 → Snapshot → MarkResult(백오프)
-        → RefreshCalendar → SaveTables
-  → RefreshFreshness → Render(변경 시) → Checkpoint(NVS) → Retain(RTC)
-  → [배터리] PlanCycle(다음 wake) → SleepFor(Deep Sleep)
-
-loop() (USB)
-  → MaintainCharge → MaintainWifi → 버튼 디코드 → TickLanPortal → 자동 순환 → 30초마다 RunCycle(Timer)
+```text
+버튼/타이머/부팅
+  → main.loop → app::RunCycle → power::PlanCycle(안전/저전력/포털/주기 판단)
+  → (포털) portal::OpenPortal → 설정 검증 → Wi-Fi 시험 → SaveSettingsVerified → 재부팅
+  → (갱신) net::ConnectWifi → NTP 동기화 → app::RunFetchPass(공급자별 DueProviders)
+  → MarkResult(성공/인증차단24h/쿼터자정/429/백오프) → 달력 갱신 → ui::RenderSnapshot
+  → power::CheckpointRuntime(검증된 시계일 때만) → (배터리) esp_deep_sleep_start
 ```
 
 ## 3. Audit Coverage & Limitations
 
-### 3.1 직접 읽고 확인한 모듈
+### 실제 확인한 주요 모듈
 
-- 전체 열람: `main.cpp`, `app/CycleRunner`, `Coordinator`, `Fetcher`, `RequestBudget`, `SymbolBatch`, `CalendarRefresh`, `PageRotation`, `EspCyclePlatform`, `power/CyclePlanner`, `Schedule`, `RtcPersistence`, `RtcState`, `SleepController`, `ChargeProtection`, `BatteryPolicy`, `storage/SlotStore`, `NvsStorage`, `RuntimeStore`, `CalendarStore`, `boot/SettingsLoader`, `provision/PortalRunner`, `PortalServer`, `PortalServer_esp32`, `PortalHandler`, `PortalAuth`, `LanPolicy`, `net/WifiConnector`, `WifiSupervisor`, `drivers/EspClockSync`, `ClockBootstrap`, `ButtonDecoder`, `Pmic`, `Battery`, `Watchdog`, `domain/ClockPolicy`, `providers/HolidayService`, `ui/FramePresenter`.
-- 부분 열람: `net/HttpTransport`(요청·타임아웃 구간).
-- 열람하지 않음: 개별 공급자 파서(`ProviderJson`, `KmaParser`, `EximParser`, `FinanceParsers`, `AirKoreaParser`), `ui/Renderer`·`ViewModel`·`Canvas`, `SettingsCodec`·`SnapshotCodec`, `SettingsBackup`, `BodyReader`, `tools/`·`scripts/`. 이전 감사와 호스트 테스트가 집중적으로 다룬 영역이라 이번에는 테스트 통과만 확인했다.
+- 진입/스케줄: `src/main.cpp` 전체, `src/app/CycleRunner.cpp`, `src/power/CyclePlanner.cpp`, `src/app/Coordinator.cpp` 전체.
+- 네트워크: `src/net/HttpTransport.cpp`, `src/net/BodyReader.cpp`, `src/net/WifiConnector.cpp`,
+  `src/net/WifiSupervisor.h`, `src/app/Fetcher.cpp` 전체(KMA/대기/EXIM/FSC/KIS 경로).
+- 저장: `src/storage/SettingsCodec.cpp`, `SlotStore.cpp`, `RuntimeStore.cpp`, `NvsStorage.cpp`, `src/power/RtcPersistence.cpp`.
+- 포털/보안: `src/provision/PortalHandler.cpp`(HandleSave 전체), `PortalAuth.cpp`, `SetupPortal.cpp`(CSRF/이스케이프),
+  `RequestGuard.cpp`, `PortalServer.cpp`(헤더 검사 + `SaveSettingsVerified`), `PortalServer_esp32.cpp`(AP/LAN 경로 전체),
+  `SettingsBackup.cpp`(일부).
+- 전원: `src/power/SleepController.cpp`, `ChargeProtection.cpp`, `src/drivers/Watchdog.cpp`.
+- 설정 검증: `src/storage/SettingsStore.cpp`(대부분), `include/Config.h`(상수).
 
-### 3.2 CodeGraph로 확인한 호출 관계
+### CodeGraph로 분석한 호출 관계
 
-- `setup`/`loop` → `RunCycle` → `ICyclePlatform`(가상 호출) → `EspCyclePlatform` → `clock::SyncClock` → `BootstrapClock` (ISSUE-015 경로)
-- `RunFetchPass` → `DueProviders` → `Fetch*` → `Finish` → `MarkResult`
-- `MaintainCharge` 호출자가 `main.cpp`의 `setup`·`loop` 두 곳뿐이고 수면 경로에는 없음(ISSUE-016)
-- `SyncClock`, `BootstrapClock`(ESP 어댑터 경유), `MaintainCharge`, `RunAp`에 대해 "3 hop 안에 테스트 없음"으로 보고됨(§5 G-4)
+- `main setup/loop → Coordinator/CycleRunner` (entrypoint·호출자 추적).
+- `RunCycle → Fetcher → providers` (갱신 패스).
+- `CacheEncode/Decode`, `SlotStore::Write/Read` (영속 계층).
+- `PortalAuth::TryLogin/SessionValid/Tick`, `SetupPortal::CheckCsrfToken/IssueCsrfToken/EscapeHtml/ValidateField` (포털 보안).
+- `WifiSupervisor/MaintainWifi/ConnectWifi`, `HttpTransport/BodyReader`, `PlanCycle/Sleep`, `RtcState/KisSession`,
+  `HandleSave/ValidateWatchItem`, `Watchdog`, `CheckPortalHeaders/SettingsBackup`, `MarkResult/auth_blocked` 등
+  총 15회 `codegraph explore` 실행. 네이티브 테스트 파일(`test_native/`)은 인덱스에서 호출자 추적이 되어
+  기존 회귀 테스트 존재 여부를 호출 범위에서 함께 확인했다.
 
-### 3.3 실행한 테스트
+### 실행한 테스트
 
-| 명령 | 결과 |
-|---|---|
-| `python -m pytest host/tests -q` | 204 passed (Windows 11, Python 3.15) |
-| `python tools/run_native_tests.py` | 144 Tests, 0 Failures, 0 Ignored |
+- `host/tests` 전체: `206 passed, 3 skipped` (30.82초). 주의: 기본 실행은 환경의 `pytestqt` 플러그인 DLL 오류로
+  인터프리터가 중단되므로, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`을 설정하고 실행했다. 테스트 자체의 실패가 아니다.
+- `test_native/`(C++ Unity/PIO): 빌드에 Arduino 툴체인 다운로드가 필요해 실행하지 않았다. 실행했다고 쓰지 않는다.
 
-실행하지 않은 것: `pio run`(펌웨어 빌드), `tools/mutation_check.py`, `tools/render_previews.py`, `tools/check_public_repo.py`.
+### 확인하지 못한 환경/외부 서비스
 
-### 3.4 확인하지 못한 환경
+- 실기(E1001) 동작, Deep Sleep·버튼 깨우기·배터리 곡선·패널 갱신, 실제 공공 API 응답(키 없음), 실제 브라우저 LAN 포털 E2E,
+  microSD/장시간 운용. 문서(`docs/12_COVERAGE_AND_GAPS.md`)도 동일 영역을 미검증으로 명시한다.
 
-- **실기 미연결.** 이번 이슈는 모두 코드 흐름으로 판단했다. 실기 재현은 하지 않았다.
-- 실제 API 응답, NTP 동작, SY6974B 레지스터 유지 특성, Deep Sleep 전류는 확인하지 못했다.
-- Linux·macOS 실행은 하지 않았다(CI 매트릭스에는 3개 OS가 들어 있다).
+### CodeGraph 또는 분석상의 한계
 
-### 3.5 분석상의 한계
-
-- CodeGraph는 `#if defined(ARDUINO)` 안의 ESP 전용 코드도 색인하지만, Arduino·ESP-IDF SDK 내부 동작(`settimeofday`, lwIP SNTP 주기, `WebServer`)은 알 수 없다. 이 부분은 SDK의 일반 동작을 근거로 추론했고, 해당 이슈의 신뢰도를 Likely로 둔 이유다.
-- CodeGraph 탐색 결과는 일부 구간이 생략돼 돌아와, 핵심 파일은 직접 열람으로 보완했다.
+- CodeGraph 인덱스에 `test/` 픽스처·일부 심볼(`kBodyMaxBytes` 등 상수)이 잡히지 않아, 해당 값은 `Select-String`으로 직접 확인했다.
+- 한글 주석이 포함된 파일은 터미널 인코딩 문제로 일부 깨져 보이나, `muse.read_file`로 원문을 재확인했다.
+- 정적 분석이므로 타이밍·전력·패널 물리 특성은 코드 상수와 문서 증거에 의존한다.
 
 ## 4. High-Risk Issues
 
-Critical·High 등급은 없다. 아래 4건은 모두 Medium이다.
+### [ISSUE-001] `loop()` 한 패스에서 전체 `RunCycle`이 최대 4회 연속 실행되어 입력 응답이 지연된다
 
-### [ISSUE-015] USB 상시 구동 중 시스템 시계가 사이클마다 초 단위로 절삭되어 늦어지고 RTC까지 오염됨
+- **위치:** `src/main.cpp` (`loop()` 198~260행), `src/app/CycleRunner.cpp` (`kCycleWorkMs = 60000`)
+- **우선순위:** Medium
+- **신뢰도:** Confirmed
+- **문제:** 버튼 처리(204행), LAN 포털 틱(213행), 자동 순환(250행), 30초 타이머(255행)가 `if` 연쇄로 배치되어,
+  한 `loop()` 패스에서 조건이 겹치면 전체 갱신 사이클이 여러 번 연속 실행된다. 각 `RunCycle`은
+  패스 예산 60초 + Wi-Fi 연결 대기 최대 20초(`kWifiAttemptTimeoutMs`)를 소모할 수 있어, 겹침이 발생하면
+  다음 버튼·포털 폴링까지 수십 초에서 최대 2분 가까이 지연된다.
+- **발생 조건:** USB 전원 상태에서 갱신 패스 실행 중 버튼을 누르거나, 타이머 만료와 버튼이 겹칠 때. 배터리 상태는
+  사이클 종료 후 Deep Sleep하므로 해당하지 않는다.
+- **영향:** 와치독 리셋은 아니다(`Heartbeat()`가 패스 중간에 급식한다). 그러나 버튼 무응답·포털 무응답으로 체감되며,
+  사용자는 기기 멈춤으로 오인할 수 있다. 자동 순환+타이머가 겹치는 USB 상시 운용에서 재현 가능성이 있다.
+- **근거:** `src/main.cpp` 198~260행의 순차 `if` 구조, `CycleRunner.cpp:11`의 60초 예산,
+  `WifiSupervisor.h:20`의 20초 연결 타임아웃. `ConnectWifi`의 20초 블로킹 루프(`WifiConnector.cpp:62`)는
+  와치독을 급식하지 않지만 90초(`Watchdog.h:9`) 이내라 리셋은 발생하지 않는다.
+- **반증 확인:** 와치독 보호는 `EspCyclePlatform::Heartbeat`→`wdt::Feed`로 되어 있어 크래시 경로는 막힌다.
+  그러나 입력 지연 자체를 막는 장치는 없다(패스 중 버튼 폴링이 멈춘다). `g_suppress_buttons`는 부팅 직후 억제용일 뿐이다.
+- **호출/영향 범위:** `loop()` → `RunCycle` (버튼/LAN/순환/타이머 4개 호출점) → `ConnectWifi`/`RunFetchPass`/`Render`.
+  영향 모듈: 버튼 디코더, LAN 포털(`TickLanPortal`), 자동 순환(`DecideRotation`).
+- **권장 수정 방향:** 한 `loop()` 패스당 `RunCycle`을 최대 1회로 제한(예: 버튼→LAN→순환→타이머 우선순위 중 첫 번째만 실행하고
+  나머지는 다음 패스로 이연), 또는 장시간 블로킹 구간(`ConnectWifi` 대기, 패스 예산) 중간에 버튼 폴링을 삽입한다.
+- **필요한 회귀 테스트:** Host 단위 테스트 — 가짜 `ICyclePlatform`으로 버튼 이벤트와 타이머 만료를 동시에 발생시키고,
+  한 패스당 `RunCycle` 실행 횟수가 1회인지 확인한다. 통합 테스트 — 60초 예산을 소진하는 패스 중 버튼 입력이 다음 패스에서
+  누락 없이 처리되는지 확인한다.
 
-* **위치:** [src/drivers/EspClockSync.cpp:34-38, 53-57](src/drivers/EspClockSync.cpp#L34-L57) `TrustedNtpUtc`·`ApplyUtc`, [src/drivers/ClockBootstrap.cpp:8-10](src/drivers/ClockBootstrap.cpp#L8-L10), [src/domain/ClockPolicy.cpp:9-20](src/domain/ClockPolicy.cpp#L9-L20), 호출부 [src/app/CycleRunner.cpp:28](src/app/CycleRunner.cpp#L28)
-* **우선순위:** Medium
-* **신뢰도:** Likely (코드 흐름은 명확하나 실기에서 지연량을 측정하지 않음)
-* **문제:** NTP 동기화가 한 번이라도 성공하면 `TrustedNtpUtc`는 "신뢰할 NTP 시각"으로 `time(nullptr)`, 즉 **현재 시스템 시각의 초 단위 내림값**을 돌려준다. `BootstrapClock`은 그 값을 매번 `ApplyUtc`로 다시 적용하고, `ApplyUtc`는 `tv_usec = 0`으로 `settimeofday`를 호출한다. 결과적으로 `SyncClock`이 불릴 때마다 시스템 시계에서 소수 초(평균 0.5초)가 사라진다.
-* **발생 조건:** USB 전원으로 계속 깨어 있고 부팅 후 NTP가 한 번 성공한 상태. `RunCycle`은 30초마다 실행되며 매번 `SyncClock(false)`를 부르고, 네트워크가 필요한 사이클에서는 한 번 더 부른다.
-* **영향:**
-  - 시계가 시간당 약 60초(120회 × 평균 0.5초) 늦어진다. lwIP SNTP의 주기 재동기화(기본 1시간)가 동작하면 그때 바로잡히므로 평소에는 0~약 1분 지연의 톱니 모양이 된다. 헤더 시계, 기준 시각 표시, 장 상태 전환, 기상청 발표 회차 판단이 그만큼 늦는다.
-  - `Decide`는 RTC와 2초 넘게 차이 나면 `WriteRtc`를 지시한다. 따라서 정확하던 PCF8563이 약 2~4분마다 늦어진 시스템 시각으로 덮어써진다.
-  - NTP가 장기간 닿지 않으면(UDP 123 차단, Wi-Fi 장기 단절 등) 교정이 없어 하루 약 24분씩 누적된다. RTC도 같은 값이므로 재부팅으로는 복구되지 않는다. 이 경우 신선도 판정, 발표 회차 선택, 장중 판정이 실제로 어긋난다.
-* **근거:**
-  ```cpp
-  bool TrustedNtpUtc(int64_t& epoch) override {
-    epoch = (int64_t)time(nullptr);                       // 현재 시스템 시각(초 내림)
-    return g_ntp_notifications.load(...) != 0 && epoch >= KDASH_BUILD_EPOCH;
-  }
-  bool ApplyUtc(int64_t epoch) override {
-    struct timeval tv = {};  tv.tv_sec = (time_t)epoch;   // tv_usec = 0
-    return settimeofday(&tv, nullptr) == 0;
-  }
-  // ClockBootstrap.cpp
-  if (d.verified && !p.ApplyUtc(d.epoch)) return Decision{};   // 호출마다 실행
-  ```
-* **반증 확인:**
-  - NTP 재시도 주기 제한(`cadence` 6시간)은 `SyncNtp` 호출만 막는다. `ApplyUtc`는 `attempt`와 무관하게 매번 실행된다.
-  - 배터리 경로는 해당하지 않는다. Deep Sleep 뒤에는 `g_ntp_notifications`가 0이라 RTC 값을 wake당 한 번만 적용한다.
-  - lwIP SNTP 재동기화가 지연을 약 1시간분으로 제한한다는 점은 확인했다(그래서 High가 아니다). 다만 이는 SDK 기본 설정에 기댄 것이며 코드에서 보장하지 않는다.
-  - 호스트 테스트의 가짜 플랫폼(`test_audit_runtime.inc`)은 `TrustedNtpUtc`가 고정값 `ntp`를 돌려주고 `ApplyUtc`가 정수 초만 다루므로 이 절삭을 볼 수 없다.
-* **호출/영향 범위:** `loop`/`setup` → `RunCycle` → `ICyclePlatform::SyncClock` → `clock::SyncClock` → `BootstrapClock` → `Decide`/`ApplyUtc`/`WriteRtc`. 시각을 쓰는 모든 모듈(`Coordinator`, `Fetcher`, `Freshness`, `Calendar`, `ViewModel`, `RuntimeStore`)이 영향권이다.
-* **권장 수정 방향:** 시스템 시계가 이미 신뢰 상태(NTP 동기화됨)면 `ApplyUtc`를 호출하지 않는다. 시스템 시각을 바꾸는 것은 (a) RTC에서 처음 시드할 때, (b) `SyncNtp`가 새 동기화를 받았을 때로 한정한다. RTC 쓰기도 새 NTP 동기화 직후에만 한다.
-* **필요한 회귀 테스트:** 가짜 플랫폼이 밀리초 단위 시스템 시각을 갖게 하고, `trusted_ntp=true`에서 `BootstrapClock(attempt=false)`를 120회 호출한다. 기대: 시스템 시각 변화 0ms, `ApplyUtc` 호출 0회, `WriteRtc` 호출 0회.
+### [ISSUE-002] Wi-Fi 링크 실패가 공급자별 재시도 예산을 소모해 링크 복구 후 갱신이 지연된다
 
-### [ISSUE-016] 충전 보호가 "충전 중단" 상태로 수면에 들어가면 USB 재연결 후에도 기기가 깰 때까지 충전이 재개되지 않음
+- **위치:** `src/app/Coordinator.cpp` (`MarkNetworkUnavailable`, 262~268행), `MarkResult` (185~228행)
+- **우선순위:** Medium
+- **신뢰도:** Confirmed
+- **문제:** `RunCycle`에서 Wi-Fi 연결에 실패하면(`CycleRunner.cpp:72~73`), 그 시점에 due였던 모든 공급자에
+  `Outcome::ProviderError`를 기록한다. 이는 서버 오류와 동일한 경로로 `attempts`를 증가시키고 백오프
+  (`BackoffSec`→예산 소진 시 정상 주기 대기)를 설정한다. 링크 장애는 공급자 상태와 무관한데도 공급자별 재시도 예산을
+  깎아먹어, 링크가 복구된 뒤에도 백오프가 끝날 때까지 갱신이 미뤄진다.
+- **발생 조건:** USB 전원에서 Wi-Fi가 끊긴 채 갱신 주기가 도래할 때. 공유기 재부팅·전파 음영 등 일상적인 조건이다.
+- **영향:** 복구 후 첫 갱신이 최대 한 주기(+백오프) 늦어진다. 데이터 손실은 아니다(기존 캐시 유지 + `오래된 정보` 표시).
+- **근거:** `MarkNetworkUnavailable`은 `DueProviders` 결과를 그대로 `ProviderError`로 기록하며 링크 실패 전용 분기가 없다.
+  `MarkResult`의 `default` 분기(219~227행)가 이를 재시도 예산 소모로 처리한다.
+- **반증 확인:** `RetryAllowed`·`RateLimitDelaySec` 등 서버 보호 장치는 있으나, 링크 실패를 구분하지 않으므로 이 문제를
+  막지 못한다. `auth_blocked`(24시간)와 달리 이 경로는 자동 회복되므로 심각도는 Medium으로 한정한다.
+- **호출/영향 범위:** `CycleRunner` → `MarkNetworkUnavailable` → 전체 공급자(`KmaNow`~`KisPrice`)의 `ProviderStatus`.
+  `NextAttemptUtc`의 `retry_after_utc` 게이트(161행)가 복구 후 호출 시점을 늦춘다.
+- **권장 수정 방향:** 링크 실패는 `attempts`를 증가시키지 않고 `last_attempt_utc`만 갱신하는 별도 결과(또는 `retry_after_utc`를
+  짧은 고정값으로 설정)로 기록한다. 서버 오류 백오프와 분리한다.
+- **필요한 회귀 테스트:** 단위 테스트 — Wi-Fi 실패를 3회 연속 발생시킨 뒤 링크 복구 시 다음 패스에서 즉시 재시도되는지,
+  `attempts`가 증가하지 않는지 확인한다. 경계 테스트 — 일부 공급자만 due인 상태에서 다른 공급자의 백오프가 오염되지 않는지 확인한다.
 
-* **위치:** [src/power/ChargeProtection.cpp:32, 42-43](src/power/ChargeProtection.cpp#L32-L43) `Protection::Tick`, [src/power/SleepController.cpp:25-52](src/power/SleepController.cpp#L25-L52) `SleepFor`, [src/power/CyclePlanner.cpp:23-28](src/power/CyclePlanner.cpp#L23-L28)
-* **우선순위:** Medium
-* **신뢰도:** Likely (SY6974B가 VBUS 제거 뒤에도 REG01을 유지한다는 전제. 실기 미확인)
-* **문제:** 보호가 켜진 기기는 USB 연결 상태에서 추정 80%에 도달하면 `CHG_CONFIG=0`(충전 중단)을 쓰고, 같은 틱에서 PMIC I2C 워치독도 끈다. 이 상태로 USB를 뽑으면 이후 틱은 `!(bus & 0x80)` 분기에서 아무것도 바꾸지 않고 `Unknown`을 반환한다. `SleepFor`도 충전 설정을 복구하지 않는다. 즉 배터리로 쓰는 내내 PMIC에는 "충전 중단"이 남는다.
-* **발생 조건:** `배터리 보호` 사용 + 80% 이상에서 USB 분리(보호 사용자의 일상적인 상태) + 기기가 Deep Sleep인 동안 USB 재연결.
-* **영향:** USB를 꽂아도 기기는 깨어나지 않으므로(wake 원인은 타이머·버튼뿐) 다음 wake까지 충전이 시작되지 않는다. 깬 뒤에도 30초 간격 3회 연속 ≤75% 판정이 필요해 약 90초가 더 걸린다.
-  - 일반 배터리 모드: 최대 약 15분 지연
-  - 안전 모드: 최대 6시간
-  - **저전압 모드: 최대 24시간.** 배터리가 바닥나 충전기를 꽂았는데 하루 동안 충전되지 않는 것으로 보인다. 버튼을 누르면 즉시 깬다.
-* **근거:**
-  ```cpp
-  if (!(bus & 0x80)) { high_ = low_ = 0; return state_ = State::Unknown; }   // USB 없음: 레지스터 그대로
-  ...
-  if (!Set(port,5,timer,0x30,0) ||                       // I2C 워치독 해제 → 기본값 복귀 없음
-      !Set(port,1,cfg,0x10,limited_ ? 0 : 0x10)) return fail();
-  ```
-  `SleepFor`에는 PMIC 접근이 없고 `Wire1.end()`만 한다.
-* **반증 확인:**
-  - [ADR 0028](docs/adr/0028-charge-protection-and-runtime-reliability.md)은 "잠든 동안 USB를 연결하면 80% 보호를 보장하지 않는다"는 한계만 적고 있다. 실제 코드에서는 반대 방향(충전이 막힌 채 유지)이 일어나며 문서에 없다.
-  - 워치독 만료에 의한 기본값 복귀는 코드가 직접 꺼서 일어나지 않는다. ADR도 "default 충전으로 복귀하지 않게" 한다고 적는다.
-  - USB가 붙으면 기기는 USB 모드로 깨어 있으므로, 문제는 "수면 중 연결"에 한정된다.
-  - VBUS가 있으면 시스템은 VBUS로 구동되므로 과방전 위험은 아니다(그래서 High가 아니다).
-* **호출/영향 범위:** `main.cpp` `setup`/`loop` → `pmic::MaintainCharge` → `charge::Protection::Tick`. 수면 경로 `RunCycle` → `ICyclePlatform::Sleep` → `power::SleepFor`는 `pmic`를 호출하지 않는다.
-* **권장 수정 방향:** 배터리 구동으로 수면에 들어가기 직전(USB 없음 확인 시) `CHG_CONFIG=1`로 복구한다. 잠든 기기는 어차피 80% 제한을 집행할 수 없으므로 ADR 0028의 기존 한계와도 맞는다. 그리고 이 동작을 ADR·포털 안내문에 적는다.
-* **필요한 회귀 테스트:** `charge::Protection`에 가짜 레지스터를 물려, Limited 상태(REG01 bit4=0)에서 "USB 없음 + 수면 준비" 경로를 실행한다. 기대: REG01 bit4=1로 read-back 확인, 다른 비트 불변. 실기: 80% 이상에서 분리 → 수면 → 재연결 후 깨우지 않고 충전 전류 유무 확인.
+### [ISSUE-003] LAN 포털 Wi-Fi 전환 테스트 20초 동안 HTTP 서버가 무응답이다
 
-### [ISSUE-017] 기기 설정만 저장하면 재부팅 뒤 기기 탭에 머물러 `시작 화면`이 무시되고 자동 순환이 시작되지 않음
-
-* **위치:** [src/provision/PortalRunner.cpp:38-51](src/provision/PortalRunner.cpp#L38-L51) `RestartAfterConfig`, [src/power/RtcPersistence.cpp:64-78](src/power/RtcPersistence.cpp#L64-L78) `RestoreRuntime`, [src/main.cpp:138-139](src/main.cpp#L138-L139), [src/app/PageRotation.cpp:15](src/app/PageRotation.cpp#L15)
-* **우선순위:** Medium (기능이 조용히 적용되지 않음. 버튼 한 번으로 회피 가능)
-* **신뢰도:** Confirmed (코드 흐름)
-* **문제:** 부팅 시 `g_state.page = settings.display_page`로 시작 화면을 정한 직후, `RestoreRuntime`이 RTC 블롭의 페이지로 덮어쓴다. 데이터 지문이 바뀌지 않는 저장(기기 설정 탭)은 캐시를 유지하려고 RTC 블롭을 지우지 않는다(ADR 0026). 그런데 USB의 버튼 모드 LAN 포털은 열릴 때 `state.page = Device`로 바꾸고 그 사이클 끝에서 RTC에 기록하며, 저장 시에는 `CloseLan`(이전 화면 복귀)을 거치지 않고 바로 재시작한다. 따라서 재부팅 뒤 페이지는 항상 `Device`다.
-* **발생 조건:** USB 전원, LAN 포털(버튼 모드)에서 `기기 설정` 탭만 저장. `시작 화면`과 `자동 순환`이 바로 이 탭에 있으므로, 이 설정을 바꾸는 정상 사용 경로 전체가 해당한다.
-* **영향:**
-  - `시작 화면`을 바꿔도 재부팅 뒤 기기 탭이 뜬다. 전원을 완전히 뺐다 꽂을 때만 적용된다.
-  - `DecideRotation`은 생활·시장 탭에서만 동작한다. 자동 순환을 켜고 저장하면 기기 탭에 머문 채 순환이 시작되지 않는다. 사용자가 버튼으로 탭을 넘겨야 한다.
-* **근거:**
-  ```cpp
-  // main.cpp
-  g_state.page = (ui::Page)g_state.settings.display_page;
-  power::RestoreRuntime(g_nvs, g_state, g_snap, g_kis);      // 아래에서 page를 덮어씀
-  // RtcPersistence.cpp
-  if (rtc::Decode(g_rtc_blob, ...)) { state.page = (ui::Page)page; ... }
-  // PortalRunner.cpp — 기기 설정만 바뀐 저장
-  power::RequestAuthClearOnBoot();   // RTC 블롭 유지
-  g_lan.Close();  ESP.restart();     // CloseLan(state) 미호출 → return_page 복귀 없음
-  // PageRotation.cpp
-  if (in.page != ui::Page::Life && in.page != ui::Page::Market) return out;
-  ```
-* **반증 확인:**
-  - 데이터가 바뀐 저장과 공장 초기화는 `InvalidateForPortal`이 `g_rtc_length=0`으로 만들어 정상 적용된다. 문제는 기기 설정만 바뀐 저장에 한정된다.
-  - 전원 인가 리셋은 RTC를 버리므로 정상이다.
-  - 상시(Always) 모드는 포털이 페이지를 바꾸지 않아 "저장 전 보던 탭"으로 돌아온다. `시작 화면`이 무시되는 점은 같다.
-  - `display_page` 관련 테스트는 코덱·폼 값만 검증한다(`test_lan_portal.inc:483`, `test_lan_portal2.inc:141`). 재부팅 후 적용을 확인하는 테스트는 없다.
-* **호출/영향 범위:** `TickLanPortal` → `HandleEvent(Saved)` → `RestartAfterConfig` → 재부팅 → `setup` → `RestoreRuntime` → `rtc::Decode`. 영향: `main.cpp` 자동 순환 블록, `FramePresenter`.
-* **권장 수정 방향:** 설정 저장으로 인한 재시작이면 RTC의 페이지를 쓰지 않고 `settings.display_page`로 시작한다. 예를 들어 `RequestAuthClearOnBoot`와 같은 방식의 RTC 플래그를 두고 `RestoreRuntime`에서 페이지 복원을 건너뛴다.
-* **필요한 회귀 테스트:** RTC 블롭 `page=Device`, 설정 `display_page=Market`, "설정 저장 재시작" 플래그가 선 상태에서 복원을 실행한다. 기대: `state.page == Market`. 플래그가 없으면(Deep Sleep wake) `state.page == Device`로 기존 동작 유지.
-
-### [ISSUE-018] 시계 미검증 + 저장된 Wi-Fi 접속 불가(USB) 상태에서 30초마다 20초씩 루프가 막혀 버튼 입력이 유실됨
-
-* **위치:** [src/power/CyclePlanner.cpp:70-76](src/power/CyclePlanner.cpp#L70-L76), [src/app/CycleRunner.cpp:62-70](src/app/CycleRunner.cpp#L62-L70), [src/net/WifiConnector.cpp:55-74](src/net/WifiConnector.cpp#L55-L74) `ConnectWifi`, [src/main.cpp:194-207, 251-256](src/main.cpp#L194-L256)
-* **우선순위:** Medium (드문 조건이지만 복구 수단인 포털 열기를 방해함)
-* **신뢰도:** Likely
-* **문제:** 시계가 검증되지 않으면 `PlanCycle`은 타이머 사이클마다 `sync_clock=true`를 반환한다. `RunCycle`은 이때 `ConnectWifi`를 호출하고, 이 함수는 연결될 때까지 최대 20초(`kWifiAttemptTimeoutMs`) 블로킹한다. 공급자 실패와 달리 이 경로에는 백오프가 없어 USB에서는 30초 주기 중 20초가 매번 막힌다. 버튼 디코더는 `loop()`에서만 샘플링하므로, 막힌 구간 안에서 누르고 뗀 입력은 감지되지 않는다.
-* **발생 조건:** USB 전원 + Wi-Fi SSID가 저장돼 있으나 접속 불가(공유기 교체·이사·비밀번호 변경) + RTC 무효(배터리 완전 방전 뒤 등). 배터리 방전 후 다른 장소에서 다시 켜는 경우가 여기에 해당한다.
-* **영향:** 탭 넘기기와 **녹색 2초 길게 누르기(포털 열기)** 가 약 2/3 확률로 무시된다. 이 상태에서 벗어나려면 포털로 Wi-Fi를 고쳐야 하는데 그 입력이 불안정해진다. 부팅 직후 첫 화면도 `setup`의 선행 연결 20초 + 사이클 내 재시도 20초로 40초 이상 늦는다.
-* **근거:**
-  ```cpp
-  // CyclePlanner.cpp
-  if (!in.clock_verified) { p.sync_clock = true; p.sleep_seconds = 30 * 60; p.render = true; return p; }
-  // CycleRunner.cpp
-  const bool need_network = ... (plan.connect_wifi || plan.sync_clock);
-  if (need_network && budget.CanRequest()) { wifi = platform.ConnectWifi(state.settings); ... }
-  // WifiConnector.cpp
-  while (WiFi.status() != WL_CONNECTED && millis() - start < kWifiAttemptTimeoutMs) delay(200);
-  ```
-  `sleep_seconds = 30분`은 배터리 수면에만 쓰인다. USB에서는 `main.cpp`의 `kPassEveryMs`(30초)가 주기를 정한다.
-* **반증 확인:**
-  - 시계가 검증된 상태에서 Wi-Fi가 끊기면 `MarkNetworkUnavailable`이 공급자에 백오프를 걸어 블로킹이 5분에 한두 번으로 줄어든다. 문제는 시계 미검증 경로에만 있다.
-  - `WifiSupervisor`가 시도 중이어도(`AttemptInFlight`) `ConnectWifi`는 재시작만 생략할 뿐 같은 20초를 기다린다.
-  - SSID가 비어 있으면 `ConnectWifi`가 즉시 반환하므로 미설정 기기는 해당하지 않는다.
-  - 워치독(90초)은 넘지 않는다. 버튼을 22초 이상 누르고 있으면 길게 누르기는 감지된다.
-* **호출/영향 범위:** `loop` → `RunCycle(Timer)` → `PlanCycle` → `ICyclePlatform::ConnectWifi` → `net::ConnectWifi`. 영향: `ButtonDecoder`, `TickLanPortal`(포털 요청 처리도 같은 구간 동안 멈춤).
-* **권장 수정 방향:** USB 상시 구동에서는 `MaintainWifi`(논블로킹 감시자)가 이미 재연결을 맡고 있다. 시계 동기화만 필요한 사이클에서는 블로킹 연결을 하지 않고 "이미 연결돼 있으면 NTP 시도"로 바꾸거나, 시계 미검증 재시도에도 백오프를 둔다.
-* **필요한 회귀 테스트:** 호스트 `RunCycle`에 가짜 플랫폼(`usb=true`, `time_verified=false`, `ConnectWifi`가 항상 실패)을 물려 타이머 사이클 10회를 돌린다. 기대: `ConnectWifi` 호출 횟수가 백오프 상한 이하(현재는 10회).
+- **위치:** `src/provision/PortalServer_esp32.cpp` (`SwitchWifiTest`, 228~234행)
+- **우선순위:** Low
+- **신뢰도:** Confirmed
+- **문제:** LAN 경로에서 새 Wi-Fi 저장 시 `m.server->close()` 후 20초 블로킹 접속 시험을 수행한다. 이 루프는 와치독만
+  급식하고 서버를 폴링하지 않으므로, 포털이 20초간 무응답이고 사용자가 취소할 수 없다. AP 경로의 `ConnectTest`(121~131행)는
+  같은 상황에서 `server.Poll()`을 호출해 닫힘 요청을 처리하므로 동작이 불일치한다.
+- **발생 조건:** LAN 포털에서 SSID/비밀번호를 바꿔 저장할 때(특히 잘못된 비밀번호 입력 시 20초 전부 소모).
+- **영향:** 브라우저에는 이미 응답이 나간 상태라 데이터 측면 영향은 없다. 실패 시 이전 Wi-Fi로 복귀하는 로직(332~349행)이 있어
+  복구는 자동이다. 체감상 20초 멈춤 + 취소 불가에 그치므로 Low로 평가한다.
+- **근거:** `SwitchWifiTest` 루프에 `Poll()` 호출이 없고, `ConnectTest` 루프에는 `server.Poll()`이 있다.
+- **반증 확인:** 와치독(급식 있음), 이전 설정 복귀, 창 만료(`Tick`은 millis 기준으로 사후 평가) 모두 동작하므로
+  무한 고착·설정 유실 경로는 없다.
+- **호출/영향 범위:** `LanPortal::Poll` → `SwitchWifiTest`. 영향은 LAN 포털 세션에 국한되며 NVS·런타임 캐시에 닿지 않는다.
+- **권장 수정 방향:** AP 경로와 동일하게 시험 루프에서 `m.server->Poll()`을 호출하고, 핸들러 종료 요청 시 시험을 중단한다.
+- **필요한 회귀 테스트:** Host 테스트 불가 영역(ESP 전용)이므로 실기 테스트 — 틀린 비밀번호 저장 후 5초 내 포털 닫기 요청이
+  반영되는지, 이전 Wi-Fi로 복귀하는지 확인한다.
 
 ## 5. Potential Functional Gaps
 
-| ID | 분류 | 내용 |
-|---|---|---|
-| G-1 | Confirmed Gap | **배터리 모드의 실제 수면은 최대 15분이며 wake마다 전체 갱신이 일어날 가능성이 높다.** `RunCycle`이 다음 wake를 `Sht40.last_attempt_utc + 900`으로 제한한다([CycleRunner.cpp:105-106](src/app/CycleRunner.cpp#L105-L106)). 또 Deep Sleep 뒤에는 내용 해시(`g_last_content_hash`)가 없어 전체 CRC로 비교하므로, 헤더 시계만 달라도 약 4.7초 전체 갱신을 한다([FramePresenter.cpp:96-97](src/ui/FramePresenter.cpp#L96-L97)). 하루 최대 96회 wake + 갱신이 배터리 수명에 주는 영향은 측정하지 못했다(추정). 내용 해시를 RTC에 함께 보존하면 줄일 수 있다. |
-| G-2 | Confirmed Gap | **사이클 시간 예산(60초)이 공급자 처리 도중 소진되면 보내지 않은 요청이 실패로 기록된다.** `Get`/`Post`는 `!Budget(p)`일 때 `deferred`를 켜지 않고 기본값(`ProviderError`)을 반환하므로 `MarkResult`가 백오프를 건다([Fetcher.cpp:64-72](src/app/Fetcher.cpp#L64-L72)). 느린 네트워크에서 다종목(KIS·금융위) 조회 중에만 생기며 영향은 "다음 조회 지연 + 오류 표시"다. 요청 수 상한 초과는 이미 지연(deferred)으로 올바르게 처리된다. |
-| G-3 | 추정 | **다음 해 공휴일 표가 비어 있으면 1시간마다 재요청한다.** `ParseHolidayYear`는 `totalCount=0`을 `NoData`로 반환하고 `RefreshCalendar`는 인증·쿼터 외 실패를 3600초 뒤 재시도한다. 천문연구원이 다음 해 자료를 늦게 공개하는 기간이 있다면 하루 최대 24건이 추가된다. 실제 API의 공개 시점은 확인하지 못했다. |
-| G-4 | Confirmed Gap | **ESP32 어댑터 계층에 자동 테스트가 없다.** `EspClockSync`, `Pmic`, `WifiConnector`, `PortalServer_esp32`, `SleepController`, `RtcPersistence`(복원 순서), `main.cpp` 조립부. 이번 이슈 4건이 모두 이 계층이나 이 계층과 코어의 조합에서 나왔다. |
-| G-5 | 추정 | **NVS 여유 공간이 확인되지 않았다.** `run.a/b`는 슬롯당 최대 약 4KB이고 갱신 시 새 블롭을 먼저 쓴다. 기본 NVS 파티션이 작다면 관심종목 4개 + 전체 공급자 상태에서 체크포인트가 실패할 수 있다. 실패는 감지·로그·재시도되며 데이터 손상은 아니다. 실제 파티션 크기와 블롭 크기는 재지 않았다. |
-| G-6 | Likely Gap | **AP 포털은 Wi-Fi 접속 시험에 성공해야만 저장된다.** Wi-Fi가 일시적으로 안 되는 상황에서 API 키나 지역만 고치는 것은 불가능하다. 의도된 안전장치로 보이지만 안내 문구는 없다. |
+- **Confirmed Gap — 24절기표 유효기간(2026~2028).** `src/domain/SolarTerms.cpp`는 2026~2028 캡처 데이터로 생성되며,
+  범위 밖 연도에 대한 계산 폴백이 없다(`SolarTerms.h:19` 주석 "out of range" 시 빈 문자열). 2029년 이후 달력의 절기
+  표시·D-day가 동작하지 않는다. README에 "2026~2028 내장"으로 명시되어 있어 숨겨진 버그는 아니나, 만료 시 펌웨어
+  업데이트가 필요한 시간 폭탄이다. → 절기 계산식 내장 또는 설정 포털/NVS를 통한 절기표 갱신 경로가 필요하다.
+- **Likely Gap — KIS 토큰 1024바이트 상한.** `KisSession::token[1024]`를 초과하는 토큰은 잘라 쓰지 않고
+  `ProviderError`로 처리한다(`ProviderJson.cpp:370`). 현재 KIS 토큰 길이에선 동작하나, 발급사 형식 변경 시
+  전 종목 조회가 멈춘다. 토큰 길이 상한 초과를 별도 로그/상태로 구분하면 진단이 쉬워진다.
+- **추정 — 실기 장기 운용 검증 미완.** Deep Sleep 전류·배터리 수명·80% 충전 교정·100회 wake·USB 24h/72h/7일 등은
+  `BLOCKED_HW`로 남아 있다(`docs/12_COVERAGE_AND_GAPS.md`). 코드상 보호 로직은 있으나 실측 근거가 없다.
+  현재 버그로 표현하지 않는다.
+- **추정 — LAN 포털 실제 브라우저 E2E 미검증.** Host 보안 테스트(`test_ui_security.py` 등)는 통과하나,
+  문서상 "포털 로그아웃 이후 실제 브라우저 E2E"는 미확인으로 명시되어 있다. Host/Origin 검사·CSRF·세션 만료 로직은
+  코드상 견고하다(`RequestGuard.cpp`, `PortalAuth.cpp` 상수시간 비교).
 
 ## 6. Documentation Mismatches
 
-| 문서 | 기술 | 실제 구현 |
-|---|---|---|
-| [README.md](README.md) §5 "배터리 전원 모드 … 깊은 잠(최대 6시간)" | 최대 6시간 수면 | 일반 모드에서는 실내 센서 재측정 때문에 최대 15분이다(G-1). 6시간에 도달하는 것은 안전 모드뿐이고, 저전압 모드는 24시간이다. |
-| [README.md](README.md) §5 "시계 숫자만 바뀐 경우는 30분 동안 다시 그리지 않습니다" | 조건 없이 서술 | USB 상시 구동에서만 성립한다. Deep Sleep 뒤 첫 렌더는 시계만 달라도 전체 갱신한다(G-1). |
-| [README.md](README.md) §4 "시작 화면" | 포털에서 설정 가능 | 저장 직후 재부팅에는 적용되지 않는다(ISSUE-017). |
-| [ADR 0028](docs/adr/0028-charge-protection-and-runtime-reliability.md) "한계" | 수면 중 USB 연결 시 80% 보호를 보장하지 않음 | 충전 중단 상태로 잠들었다면 반대로 충전이 막힌 채 유지된다(ISSUE-016). |
-| [src/app/Coordinator.cpp:42-43](src/app/Coordinator.cpp#L42-L43) 주석 "Holidays are not modelled" | 공휴일 미반영 | `cal::IsKrxOpen`에 달력을 넘겨 반영하고 있다(낡은 주석, 동작 영향 없음). |
+코드와 문서를 대조한 결과, 수치 주장은 모두 코드와 일치한다. 불일치로 볼 만한 항목은 없다.
 
-그 밖에 README의 버튼 조작, 포털 잠금(5회·5분), 수동 새로고침 쿨다운(120초), 워치독(90초), 종목명 76개, 인증 오류 하루 1회 재시도, 테스트 명령은 구현과 일치했다. `CLAUDE.md`는 저장소에 없다.
+- 수동 새로고침 120초 쿨다운 → `Coordinator.h:24` `kForceMinGapSec = 120`. 일치.
+- 포털 10분 자동 종료 → `PortalAuth.h:16` `kPairCodeTtlSec = 600`. 일치.
+- 5회 실패 시 5분 잠금 → `kPairMaxFails = 5`, `kPairLockSec = 300`. 일치.
+- 실내 측정 USB 5분/배터리 15분 → `CycleRunner.cpp:56` 300/900초. 일치.
+- 90초 먹통 감시 → `Watchdog.h:9` 90초. 3회 연속 크래시 안전모드 → `CyclePlanner.cpp:16`. 일치.
+- 개발용 명령(`tools/run_native_tests.py`, `tools/check_public_repo.py`, `scripts/ci_local.ps1`) → 모두 존재. 일치.
+- 지원 기기(E1001 전용, E1002/1003 미지원) → `platformio.ini`(보드 고정) 및 AGENTS.md와 일치.
 
 ## 7. Recommended Fix Plan
 
-실제 코드는 수정하지 않았다.
-
 ### Phase 1 — Immediate
 
-1. **ISSUE-015:** 시스템 시계가 이미 NTP로 신뢰 상태면 `ApplyUtc`·`WriteRtc`를 건너뛴다. 새 NTP 동기화와 RTC 최초 시드에서만 시각을 쓴다.
-2. **ISSUE-016:** 배터리 구동으로 수면에 들어가기 전 `CHG_CONFIG`를 충전 허용으로 복구한다. ADR 0028과 포털 안내문을 고친다.
+- [ISSUE-001] `loop()` 패스당 `RunCycle` 1회 제한(또는 블로킹 구간 버튼 폴링). 입력 무응답이 가장 체감되는 경로다.
+- [ISSUE-002] 링크 실패와 서버 실패의 재시도 예산 분리. 일상적인 공유기 재부팅 시 복구 지연을 줄인다.
 
 ### Phase 2 — Stability
 
-3. **ISSUE-017:** 설정 저장 재시작에서는 RTC 페이지 복원을 생략하고 `display_page`를 쓴다.
-4. **ISSUE-018:** USB에서 시계 동기화만을 위한 블로킹 Wi-Fi 연결을 없애거나 백오프를 둔다.
-5. **G-2:** 시간 예산 소진으로 보내지 못한 요청은 실패가 아니라 지연으로 처리한다.
-6. **G-1:** 내용 해시를 RTC 블롭에 보존해 배터리 wake의 불필요한 전체 갱신을 줄인다(전류 측정과 함께).
+- [ISSUE-003] LAN `SwitchWifiTest` 루프에 서버 폴링 + 취소 처리(AP 경로와 통일).
+- 24절기표 만료 대응 설계(계산식 또는 갱신 경로). 당장 동작에는 영향 없으나 유효기간이 정해져 있다.
+- KIS 토큰 상한 초과 시 별도 상태 구분(진단 용이성).
 
 ### Phase 3 — Structural
 
-7. **G-4:** 시계 적용, 충전 수면 전이, 부팅 복원 순서를 `ICyclePlatform`처럼 포트로 분리해 호스트에서 검증한다. 특히 `EspClockPlatform`의 "현재 시각을 신뢰 NTP로 되돌려 주는" 계약을 `IClockPlatform`에 명시한다.
-8. **G-5:** 최악 구성의 `run`·`set` 블롭 크기를 호스트 테스트로 고정하고 NVS 파티션 여유를 문서화한다.
-9. §6의 README·ADR 문구를 실제 동작에 맞춘다.
+- `test_native/` 실행 환경 문서화(툴체인 필요)와 CI 분리 — 현재 Host 테스트만으로 커버되며 C++ 테스트는 로컬 실행 근거가 없다.
+- 실기 `BLOCKED_HW` 항목 해소(전류·수명·장시간 운용) — 코드 변경 없이 검증 계획으로 처리한다.
+
+실제 코드는 수정하지 않는다.
 
 ## 8. Test Recommendations
 
-### Unit
-
-- **시계 무손실(ISSUE-015):** 밀리초 해상도 가짜 시계, `trusted_ntp=true`, `attempt=false`로 `BootstrapClock` 120회 → 시스템 시각 변화 0ms, `ApplyUtc` 0회, `WriteRtc` 0회.
-- **시계 최초 시드:** `trusted_ntp=false`, RTC 유효 → `ApplyUtc` 정확히 1회, 값은 RTC 시각.
-- **충전 수면 전이(ISSUE-016):** 가짜 레지스터 REG01=`0x0A`(충전 중단), USB 없음 → 수면 준비 호출 후 REG01 bit4=1, bit6(WD_RST)는 쓰지 않음, 다른 비트 불변.
-- **충전 히스테리시스 유지:** USB 연결 + 78% → 수면 준비를 호출하지 않는 한 상태 불변.
-- **시간 예산 소진(G-2):** `IFetchControl::CanRequest`가 KIS 2번째 종목부터 false → `providers[KisPrice].attempts == 0`, `retry_after_utc` 불변, 성공한 1번째 종목 값 유지.
-
-### Integration
-
-- **시작 화면 적용(ISSUE-017):** RTC `page=Device` + 설정 `display_page=Market` + 설정 저장 재시작 표시 → 복원 뒤 `page == Market`, 스냅샷·공급자 상태는 RTC 값 유지.
-- **Deep Sleep 페이지 유지:** 같은 입력에서 재시작 표시 없음 → `page == Device`.
-- **시계 미검증 블로킹 상한(ISSUE-018):** `usb=true`, `time_verified=false`, `ConnectWifi` 항상 실패, 타이머 사이클 10회 → `ConnectWifi` 호출 수가 정한 상한 이하, 각 사이클의 `Millis` 진행이 상한 이하.
-- **배터리 wake 갱신(G-1):** RTC에 렌더 CRC와 내용 해시 보존, 15분 뒤 같은 스냅샷 → `push_gray` 0회.
-
-### End-to-End (실기)
-
-- USB 24시간 구동 중 UART `time:` 로그와 호스트 시각을 10분마다 비교 → 편차 2초 이내, PCF8563 쓰기는 NTP 동기화 횟수 이하.
-- 보호 켠 상태로 80% 이상에서 USB 분리 → 수면 확인 → 깨우지 않고 USB 재연결 → 충전 전류가 흐르는지 확인.
-- LAN 포털에서 자동 순환을 켜고 저장 → 재부팅 뒤 설정한 시작 화면이 뜨고 설정 간격 뒤 순환이 시작되는지 확인.
-
-### Concurrency
-
-- Wi-Fi 이벤트 태스크와 루프 태스크 사이 공유 상태는 `std::atomic`(`g_pending_reason`, `g_ntp_notifications`)으로만 주고받아 추가 지적은 없다. SNTP 콜백이 `SyncNtp` 대기 중 들어오는 경우와 `ApplyUtc`가 겹치는 경우를 ISSUE-015 수정 뒤 실기에서 한 번 확인한다.
-
-### Regression
-
-- ISSUE-017 수정 뒤에도 "기기 설정만 바뀐 저장은 캐시 유지 + 인증 차단 해제"(`test_audit_fixes.inc`)가 통과해야 한다.
-- ISSUE-018 수정 뒤에도 "수동 새로고침 + 시계 미검증 → NTP 시도"(`CyclePlanner` 버튼 경로)가 유지돼야 한다.
-
-### Platform-specific
-
-- 호스트 테스트는 CI에서 Windows·Linux·macOS 모두 돌린다. 추가 권장: `pio run -e reterminal_e1001` 빌드를 CI 한 곳(Linux)에 넣어 ESP 전용 코드의 컴파일 회귀를 잡는다. 현재 워크플로에는 펌웨어 빌드가 없다.
+- **Unit — 단일 패스 `RunCycle` 횟수:** 가짜 플랫폼에서 버튼+타이머 동시 발생 시 `RunCycle` 호출 1회 + 나머지 이연을 확인한다.
+  기대 결과: 두 번째 트리거는 유실 없이 다음 패스에서 처리된다.
+- **Unit — 링크 실패 비소모:** `MarkNetworkUnavailable` 호출 후 `attempts` 불변 + 다음 패스 즉시 재시도를 확인한다.
+  기대 결과: 서버 오류 백오프(`BackoffSec`)와 무관하게 링크 복구 즉시 갱신한다.
+- **Integration — 저장 경로:** 유효/무효 폼 입력 조합(빈 비밀=유지, 삭제 체크, 위도만 입력, 중복 종목)에 대해
+  `HandleSave`가 200 오류를 반환하고 NVS가 변경되지 않음을 확인한다. 성공 시 `SaveSettingsVerified` read-back 일치를 확인한다.
+- **Integration — 이중 슬롯 복구:** `run.a` 손상(CRC 불일치) 후 `run.b`에서 복원되고, 양쪽 손상 시 빈 스냅샷으로 부팅됨을 확인한다.
+- **End-to-End(Host) — 전체 패스:** `DueProviders`→`RunFetchPass`→`Checkpoint` 흐름에서 시계 미검증 시 HTTPS 호출이
+  0회임을 확인한다(현재 코드상 보장됨).
+- **Concurrency — 토큰 경합:** 토큰 만료와 4종목 조회가 겹칠 때 토큰 발급이 패스당 1회를 초과하지 않는지 확인한다.
+- **Regression — 파서:** `test/fixtures/`의 NODATA/결측(`-`)/XML 오류/쿼터 초과 케이스가 기존대로 `NoData`/`AuthError`/
+  `QuotaExceeded`로 분류되는지 유지한다(Host 206 테스트에 포함됨).
+- **Platform-specific(실기) —** LAN Wi-Fi 오입력 후 20초 이내 취소·복귀([ISSUE-003]), 버튼 연타 시 1회만 처리,
+  배터리 저전압 시 포털 진입 차단(`low_battery_mode`), 2029년 절기 표시(현재 미지원 확인용).
 
 ## 9. Final Assessment
 
-| 항목 | 평가 | 근거 |
-|---|---|---|
-| Functional Correctness | **Acceptable** | 코어 로직은 탄탄하다. 기기 설정 저장 후 화면 복원(ISSUE-017)과 시계 절삭(ISSUE-015)이 남아 있다. |
-| Runtime Stability | **Acceptable** | 워치독·크래시 가드·백오프가 갖춰져 있다. 시계 미검증 블로킹(ISSUE-018)과 충전 재개 지연(ISSUE-016)이 남아 있다. |
-| Data Integrity | **Good** | 이중 슬롯 + CRC + read-back, 지문 바인딩, 쓰기 예산. 손상 경로를 찾지 못했다. 예외는 RTC 시각 덮어쓰기(ISSUE-015)다. |
-| Error Resilience | **Good** | 공급자별 오류 분류, 부분 실패 집계, 인증·쿼터·속도 제한 구분, 저장 실패 재시도가 일관된다. |
-| Cross-platform Robustness | **Good** | 호스트 도구·테스트가 3개 OS CI에 올라 있고 Windows에서 통과를 확인했다. 펌웨어 자체는 E1001 전용이다. |
-| Test Confidence | **Acceptable** | 코어 348개 테스트는 충실하다. ESP 어댑터와 부팅 복원 조합은 자동 테스트가 없고, 장기·배터리 실기 검증은 `BLOCKED_HW`다. |
+- **Functional Correctness:** Acceptable — 핵심 갱신·저장·검증 경로가 올바르고 Host 테스트가 뒷받침한다. 입력 지연 1건이 감점 요인이다.
+- **Runtime Stability:** Acceptable — 와치독/안전모드/예산 상한이 갖춰져 있으나, 단일 스레드 연쇄 실행이 응답성을 제한한다.
+- **Data Integrity:** Good — 이중 슬롯 + CRC + read-back + 쓰기 상한 + 지문 무효화가 일관되게 적용된다.
+- **Error Resilience:** Good — 공급자별 auth 차단(24h)/쿼터(자정+10분)/429/백오프가 구분되어 있고, 실패가 캐시를 덮지 않는다.
+- **Cross-platform Robustness:** Needs Work — 실기 검증이 `BLOCKED_HW`로 남아 있고, C++ 네이티브 테스트를 이 환경에서 실행하지 못했다.
+- **Test Confidence:** Acceptable — Host 206 통과 + 픽스처 기반 파서 회귀가 있으나, ESP 전용 경로(포털 서버·수면·렌더)는 모의 수준이다.
 
-### 실제로 먼저 수정할 문제 3개
-
-1. **ISSUE-015** — 사이클마다 시스템 시계를 초 단위로 절삭해 다시 쓰는 문제. USB 상시 구동 기기 전부에 해당하고 RTC까지 오염시킨다.
-2. **ISSUE-016** — 충전 중단 상태가 수면 중 유지되는 문제. 저전압 기기에 충전기를 꽂아도 최대 24시간 충전되지 않는다.
-3. **ISSUE-017** — 기기 설정 저장 후 기기 탭에 머무는 문제. `시작 화면`과 `자동 순환` 설정이 조용히 적용되지 않는다.
+**실제로 먼저 수정할 문제 3개:** [ISSUE-001] 연쇄 `RunCycle` 제한, [ISSUE-002] 링크 실패 예산 분리,
+[ISSUE-003] LAN Wi-Fi 시험 중 서버 폴링. 그 다음으로 24절기표 만료 대응을 설계한다.

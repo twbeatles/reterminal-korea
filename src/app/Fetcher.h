@@ -45,10 +45,14 @@ struct Snapshot {
   bool has_kospi = false;
 };
 
+// KIS access_token 상한. 이를 초과하는 토큰은 잘라 쓰지 않고 ProviderError로
+// 처리한다(pj::KisToken). RTC 인코딩·인증 헤더 버퍼도 이 상수를 기준으로 잡는다.
+inline constexpr size_t kKisTokenCap = 1024;
+
 // KIS OAuth token cache (RAM/RTC memory only; never logged, never persisted
 // in plain text). tokenP is limited to one issue per minute (EGW00133).
 struct KisSession {
-  char token[1024] = {0};
+  char token[kKisTokenCap] = {0};
   int64_t expiry_utc = 0;
   int64_t last_issue_attempt_utc = 0;
 };

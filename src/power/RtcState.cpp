@@ -35,7 +35,7 @@ size_t Encode(const app::Snapshot& snap, const app::ProviderStatus* status,
   if (!tn) return 0;
   w.u16((uint16_t)tn);
   w.bytes(tbuf, tn);
-  w.str(kis.token, 1024);
+  w.str(kis.token, sizeof(kis.token));
   w.i64(kis.expiry_utc);
   w.i64(kis.last_issue_attempt_utc);
   w.u8(page);
@@ -79,8 +79,8 @@ static bool DecodeUnsafe(const uint8_t* blob, size_t len, app::Snapshot& snap,
   if (!r.bytes(tbytes, tn)) return false;
   if (!snapshot_codec::DecodeStatus(tbytes, tn, status, n_status))
     return false;
-  char tok[1024 + 1] = {0};
-  if (!r.str(tok, sizeof(tok), 1024)) return false;
+  char tok[sizeof(kis.token) + 1] = {0};
+  if (!r.str(tok, sizeof(tok), sizeof(kis.token))) return false;
   strncpy(kis.token, tok, sizeof(kis.token) - 1);
   if (!r.i64(kis.expiry_utc)) return false;
   if (!r.i64(kis.last_issue_attempt_utc)) return false;
