@@ -40,6 +40,34 @@ bool KisTokenInvalid(int http_status, const char* msg_cd) {
          Eq(msg_cd, "EGW00121");
 }
 
+bool DataGoKrExpired(const char* c) { return Eq(c, "31"); }
+
+bool DataGoKrBodyExpired(const char* body, size_t len) {
+  if (!body || len == 0) return false;
+  // Look for the resultCode key, then check the value right after it.
+  const char* keys[] = {"resultCode", "returnReasonCode"};
+  for (const char* key : keys) {
+    size_t kl = strlen(key);
+    for (size_t i = 0; i + kl < len; i++) {
+      size_t j = 0;
+      while (j < kl && i + j < len && body[i + j] == key[j]) j++;
+      if (j != kl) continue;
+      // Skip separators: quotes, colons, spaces, '>'.
+      size_t k = i + kl;
+      while (k < len && (body[k] == '"' || body[k] == '\'' || body[k] == ':' ||
+                         body[k] == ' ' || body[k] == '>' || body[k] == '=')) k++;
+      if (k + 1 < len && body[k] == '3' && body[k + 1] == '1' &&
+          (k + 2 >= len || body[k + 2] == '"' || body[k + 2] == '\'' ||
+           body[k + 2] == '<' || body[k + 2] == ',' || body[k + 2] == '}' ||
+           body[k + 2] == ' ')) {
+        // Reject matches like "310" or "311".
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 Outcome Kis(int http_status, const char* rt_cd, const char* msg_cd) {
   if (KisTokenInvalid(http_status, msg_cd)) return Outcome::AuthError;
   // Rate codes first: tokenP answers "1분당 1회" (EGW00133) with HTTP 403.

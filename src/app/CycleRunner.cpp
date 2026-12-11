@@ -2,6 +2,11 @@
 #include "CalendarRefresh.h"
 #include "../domain/Calendar.h"
 #include "../net/CaBundle.h"
+#include "../power/RtcPersistence.h"
+#if defined(ARDUINO) && defined(KDASH_BOARD_E1001)
+#include "../boot/SerialLog.h"
+#endif
+#include "../util/DailyStats.h"
 
 namespace kdash { namespace app {
 const char* MarketStateText(int64_t now, const AppState& state) {
@@ -40,7 +45,20 @@ void RunCycle(power::CycleWake reason, ButtonEvent event, AppState& state,
                       event == ButtonEvent::ShortKey2 ? 4 :
                       event == ButtonEvent::None ? 0 : 1;
   input.long_press = event == ButtonEvent::LongKey0;
+  input.safe_probes = power::SafeProbes();
+  input.safe_elapsed_sec = power::SafeElapsedSec(cycle_start);
+  // KEY0 short in safe mode requests an immediate trial (wait bypass).
+  input.safe_recover_request =
+      (input.crashes >= 3) && (event == ButtonEvent::ShortKey0);
   power::CyclePlan plan = power::PlanCycle(input);
+#if defined(ARDUINO) && defined(KDASH_BOARD_E1001)
+  if (plan.safe_mode)
+    KDASH_LOG.printf("safe_mode: crashes=%d probes=%d retry=%lds\n",
+                     input.crashes, input.safe_probes, (long)plan.safe_next_retry_sec);
+  else if (plan.probation)
+    KDASH_LOG.printf("safe_mode: probation probe=%d crashes=%d\n",
+                     input.safe_probes, input.crashes);
+#endif
   state.page = plan.page;
   if (plan.safe_mode || plan.low_battery_mode) state.page = ui::Page::Device;
   if (plan.enter_portal && !plan.low_battery_mode && !plan.safe_mode) {
@@ -66,8 +84,11 @@ void RunCycle(power::CycleWake reason, ButtonEvent event, AppState& state,
     // USB reconnects in MaintainWifi without blocking the button/portal loop.
     // Keep explicit refresh and battery wake connection behavior.
     if (!(usb && plan.sync_clock && !plan.connect_wifi &&
-          reason != power::CycleWake::Button))
+          reason != power::CycleWake::Button)) {
+      const bool had = wifi;
       wifi = platform.ConnectWifi(state.settings);
+      if (wifi && !had) stats::NoteWifiReconnect();
+    }
     platform.SyncClock(wifi, state);  // NTP is allowed only after Wi-Fi, separately from HTTPS
     if (!wifi && state.time_verified)
       app::MarkNetworkUnavailable(state, platform.Utc(), usb);
@@ -83,6 +104,28 @@ void RunCycle(power::CycleWake reason, ButtonEvent event, AppState& state,
     app::RunFetchPass(state, snap, kis, *http, net::kCaBundlePem,
                       ctx, usb, jitter_slot, &log, &budget, plan.force_refresh);
     platform.LogPass(log, snap);
+    for (int i = 0; i < log.count; i++)
+      stats::NoteFetch(log.entries[i].provider,
+                       log.entries[i].outcome == Outcome::Ok);
+    // OPS-04: link-up but no-internet watchdog (USB only; battery reconnects
+    // fresh on every wake). Counts passes with attempts on >=2 hosts but no
+    // HTTP response at all; TLS-only failures are a chain break (OPS-01).
+    if (usb) {
+      int hosts = 0;
+      for (int b = log.hosts_bits; b; b >>= 1) hosts += (b & 1);
+      net::NetHealthStats hs;
+      hs.hosts_attempted = hosts;
+      hs.http_responses = log.http_responses;
+      hs.tls_failures = log.tls_failures;
+      if (state.net_health.EndPass(platform.Millis(), hs) ==
+          net::NetHealthAction::RadioReset) {
+#if defined(ARDUINO) && defined(KDASH_BOARD_E1001)
+        KDASH_LOG.println("net: no_internet action=radio_reset");
+#endif
+        wifi = platform.ConnectWifi(state.settings);
+        platform.SyncClock(wifi, state);
+      }
+    }
     RefreshCalendar(state, *http, storage, ctx, budget);
   }
   platform.Heartbeat();
@@ -97,7 +140,15 @@ void RunCycle(power::CycleWake reason, ButtonEvent event, AppState& state,
   state.redraw_requested = false;
   if (state.time_verified)
     platform.Checkpoint(storage, state, snap, ctx.now_utc);
-  if (!plan.safe_mode) platform.ClearCrashes();
+  if (plan.safe_mode) {
+    power::NoteSafeEntry(cycle_start);
+  } else if (plan.probation) {
+    // Trial cycle finished without crashing: leave safe mode.
+    platform.ClearCrashes();
+    power::ClearSafeState();
+  } else {
+    platform.ClearCrashes();
+  }
   platform.SetPending(false);
   platform.Retain(snap, state, kis);
   platform.Heartbeat();

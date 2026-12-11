@@ -15,7 +15,9 @@ from cryptography.utils import CryptographyDeprecationWarning
 
 ROOT = Path(__file__).resolve().parents[2]
 HEADER = ROOT / "src" / "net" / "CaBundle.h"
+FIXTURE = ROOT / "test" / "fixtures" / "root_distrust.json"
 MARGIN_DAYS = 365
+DISTUST_WARN_DAYS = 365
 
 
 def load_pinned():
@@ -42,6 +44,59 @@ def test_pinned_roots_are_valid_cas_with_margin():
             name,
             cert.not_valid_after_utc,
         )
+
+
+def _bundle_const_names():
+    src = HEADER.read_text(encoding="utf-8")
+    consts = {}
+    cur = None
+    for line in src.splitlines():
+        m = re.match(r"inline constexpr const char (\w+)\[\] =", line)
+        if m:
+            cur = m.group(1)
+            consts[cur] = 0
+            continue
+        if cur and "-----BEGIN CERTIFICATE-----" in line:
+            consts[cur] += 1
+    return consts
+
+
+def test_each_host_has_backup_roots():
+    consts = _bundle_const_names()
+    for name in ("kCaDataGoKr", "kCaExim", "kCaKis"):
+        assert name in consts, name
+        assert consts[name] >= 2, (name, consts[name])
+    assert len(load_pinned()) >= 9
+
+
+def test_host_without_single_distrust_root():
+    import json
+
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    distrust = {}
+    for r in data.get("roots", []):
+        dt = datetime.datetime.fromisoformat(r["distrust_utc"].replace("Z", "+00:00"))
+        distrust[r["name"]] = dt
+    now = datetime.datetime.now(datetime.timezone.utc)
+    src = HEADER.read_text(encoding="utf-8")
+    host_blocks = {
+        "apis.data.go.kr": ("kCaDataGoKr", ["GlobalSign Root CA - R3", "GlobalSign Root R46", "GlobalSign Root E46"]),
+        "oapi.koreaexim.go.kr": ("kCaExim", ["DigiCert Global Root G2", "DigiCert Global Root G3", "DigiCert TLS RSA4096 Root G5"]),
+        "openapi.koreainvestment.com": (
+            "kCaKis",
+            ["USERTrust RSA Certification Authority", "Sectigo Public Server Authentication Root R46", "USERTrust ECC Certification Authority"],
+        ),
+    }
+    for host, (const, names) in host_blocks.items():
+        assert const in src, const
+        for n in names:
+            assert n in src, (host, n)
+        ok = [
+            n
+            for n in names
+            if n not in distrust or distrust[n] - now > datetime.timedelta(days=DISTUST_WARN_DAYS)
+        ]
+        assert ok, (host, "every pinned root distrusts within a year")
 
 
 def test_pinned_roots_still_trusted_by_mozilla():

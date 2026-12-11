@@ -68,6 +68,10 @@ struct PassLog {
   PassEntry entries[(int)sched::Provider::Count];
   int count = 0;
   int requests = 0;
+  // OPS-04 uplink observability (populated by RunFetchPass).
+  int http_responses = 0;  // attempts that got any HTTP response
+  int tls_failures = 0;    // attempts that failed in the TLS handshake
+  int hosts_bits = 0;      // bit0=data.go.kr bit1=exim bit2=kis
 };
 
 class IFetchControl {

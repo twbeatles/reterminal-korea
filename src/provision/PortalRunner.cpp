@@ -11,12 +11,18 @@
 
 #include "../boot/SerialLog.h"
 #include "../drivers/Battery.h"
+#include "../drivers/CrashReport.h"
+#include "../drivers/EspClockSync.h"
 #include "../drivers/Pmic.h"
 #include "../drivers/Watchdog.h"
 #include "../net/WifiConnector.h"
 #include "../power/RtcPersistence.h"
 #include "../ui/FramePresenter.h"
 #include "../ui/ViewModel.h"
+#include "../util/DailyStats.h"
+#include "OpsStatus.h"
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include "LanPolicy.h"
 #include "LanPortal.h"
 #include "PortalHandler.h"
@@ -72,6 +78,51 @@ void StatusLine(char* out, size_t cap, bool usb, const app::AppState* st = nullp
     if (dev) {
       for (int i = 0; i < (int)sched::Provider::Count && used < sizeof(cache); i++)
         used += (size_t)snprintf(cache + used, sizeof(cache) - used, "\n%s", dev->providers[i]);
+    }
+    // OPS-08: operations block (never secrets: no SSID/IP/keys/tokens).
+    OpsSnapshot ops;
+    snprintf(ops.fw, sizeof(ops.fw), "%s", KDASH_FW_VERSION);
+    snprintf(ops.reset, sizeof(ops.reset), "%d", (int)esp_reset_reason());
+    ops.uptime_sec = (int64_t)(esp_timer_get_time() / 1000000LL);
+    ops.boots = power::Boots();
+    ops.crashes = power::Crashes();
+    snprintf(ops.last_crash, sizeof(ops.last_crash), "%s", crash::LastCrashText());
+    ops.safe_mode = ops.crashes >= 3;
+    ops.safe_probes = power::SafeProbes();
+    constexpr uint32_t kCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    ops.heap_free = (uint32_t)heap_caps_get_free_size(kCaps);
+    ops.heap_largest = (uint32_t)heap_caps_get_largest_free_block(kCaps);
+    ops.psram_free = (uint32_t)ESP.getFreePsram();
+    ops.rssi_dbm = (int)WiFi.RSSI();
+    ops.wifi_up_sec = WiFi.status() == WL_CONNECTED ? ops.uptime_sec : 0;
+    ops.wifi_reconnects = stats::Get().wifi_reconnects;
+    ops.no_internet = (uint32_t)st->net_health.escalations();
+    ops.time_verified = st->time_verified;
+    snprintf(ops.time_source, sizeof(ops.time_source), "%s",
+             st->time_verified ? "NTP" : "RTC");
+    ops.ntp_stale_h = clock::NtpStaleHours();
+    for (int i = 0; i < (int)sched::Provider::Count && i < 7; i++) {
+      const auto& ps = st->providers[i];
+      ops.providers[i].last_success_utc = ps.last_success_utc;
+      ops.providers[i].fails = ps.attempts;
+      ops.providers[i].auth_blocked = ps.auth_blocked;
+      ops.providers[i].auth_expired = ps.auth_expired;
+      ops.providers[i].tls_consec = ps.tls_consec;
+    }
+    ops.panel_full_today = ui::PanelFullToday();
+    ops.panel_fast_today = ui::PanelFastToday();
+    const int64_t last_full = ui::PanelLastFullUtc();
+    ops.panel_last_full_age_h =
+        (last_full > 0 && now >= last_full) ? (now - last_full) / 3600 : -1;
+    ops.nvs_writes_today = power::NvsWritesToday();
+    char block[512];
+    if (BuildOpsStatus(ops, block, sizeof(block))) {
+      const size_t blen = strlen(block);
+      if (used + 1 + blen < sizeof(cache)) {
+        cache[used++] = '\n';
+        memcpy(cache + used, block, blen + 1);
+        used += blen;
+      }
     }
     built_ms = millis();
     have = true;

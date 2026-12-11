@@ -3,6 +3,8 @@
 // Code tables (source: data.go.kr OpenAPI 공통 오류코드 / EXIM 환율 API 안내 /
 // KIS open-trading-api 샘플). Codes not listed map to ProviderError — never
 // to Ok and never to a "holiday/no data" path by default.
+#include <stddef.h>
+
 #include "../domain/Types.h"
 
 namespace kdash {
@@ -23,6 +25,14 @@ Outcome Kis(int http_status, const char* rt_cd, const char* msg_cd);
 
 // True when the KIS token must be re-issued (expired/invalid).
 bool KisTokenInvalid(int http_status, const char* msg_cd);
+
+// OPS-05: data.go.kr resultCode "31" (DEADLINE_HAS_EXPIRED) means the
+// service key's usage period ended: the user must extend it on the portal.
+// Transported separately from Outcome so the device tab can name the fix.
+bool DataGoKrExpired(const char* result_code);
+// Scans a raw data.go.kr body for resultCode 31 (JSON "31" or XML <31>).
+// Bounded scan, no allocation; false on null/empty.
+bool DataGoKrBodyExpired(const char* body, size_t len);
 
 // Content sniffing: data.go.kr returns XML error bodies with HTTP 200.
 bool LooksLikeXml(const char* body);

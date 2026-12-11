@@ -2,6 +2,7 @@
 
 - 작성: 2026-11-13 KST. 기준: main `432fdf6`, 공식 예제 `8d97d891`.
 - 범위: E1001 자체 펌웨어, USB 상시 전원 및 배터리 운용. 운영 서버 추가 없음.
+- 2026-12-11 후속: LT 상태 재정리와 24/7 보강 티켓 OPS-01~12(TLS 루트 이전 기한, 안전 모드 고착 등)는 [22번 문서](22_24X7_OPERATIONS_HARDENING.md)를 따른다.
 - 현재 단계: LT-01 사전 감사 및 LT-02 관측 기반 개선. 장기 실기 합격은 아직 아님.
 - 추가 감사 LT-11~13: 저장 실패의 5분 재시도 제한·실패 포함 쓰기 예산, PMIC 확정 읽기 진단, 장기 로그/수집 손실 판정 강화. [ADR 0029](adr/0029-storage-failure-and-observation-integrity.md), [후속 검증 보고](../evidence/long-term-followup-2026-11-13/summary.md). 현재 24h 시험 보존을 위해 추가 이미지는 별도 실기 적용 대기다.
 - 후속(2026-11-13): 사용자 USB 실기 검증·플래시 승인 및 기본 배터리 확인. `REG0B=0x40` 확인 후 [ADR 0028](adr/0028-charge-protection-and-runtime-reliability.md)의 제한된 호환 판정·충전 제어·실기 장애 주입을 진행한다. 실제 PCB 리비전과 전류는 계측 없이 확정하지 않는다. 최신 결과는 [실기 보고](../evidence/long-term-device-2026-11-13/summary.md)가 우선한다.

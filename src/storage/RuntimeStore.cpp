@@ -9,6 +9,7 @@
 #include "SettingsCodec.h"
 #include "SlotStore.h"
 #include "SnapshotCodec.h"
+#include "../util/DailyStats.h"
 
 namespace kdash {
 namespace {
@@ -144,6 +145,7 @@ bool RuntimeStore::Checkpoint(IStorage& storage, const app::AppState& state,
   fingerprint_ = fp; digest_ = digest; critical_ = critical;
   last_write_utc_ = now; day_ = budget_day; writes_today_ = used + 1; loaded_ = true;
   retry_origin_utc_ = retry_after_utc_ = 0;
+  stats::NoteNvsWrite();
   return true;
 }
 

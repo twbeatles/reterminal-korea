@@ -4,8 +4,13 @@
 #include <string.h>
 
 #include "../domain/Freshness.h"
+#if defined(ARDUINO) && defined(KDASH_BOARD_E1001)
+#include "../boot/SerialLog.h"
+#endif
+#include "../net/CaBundle.h"
 #include "../net/Endpoints.h"
 #include "../net/NetPolicy.h"
+#include "../providers/ResultCodes.h"
 #include "../drivers/SensorCheck.h"
 #include "RequestBudget.h"
 #include "SymbolBatch.h"
@@ -17,6 +22,22 @@ namespace {
 using sched::Provider;
 
 constexpr size_t kUrlCap = 1400;  // 3x-encoded 256B key + path
+
+inline int HostBit(Provider p) {
+  switch (p) {
+    case Provider::KmaNow:
+    case Provider::KmaForecast:
+    case Provider::AirKorea:
+    case Provider::FscClose:
+      return 1;
+    case Provider::Exim:
+      return 2;
+    case Provider::KisPrice:
+      return 4;
+    default:
+      return 0;
+  }
+}
 
 struct Pass {
   AppState& st;
@@ -30,6 +51,9 @@ struct Pass {
   PassLog* log;
   IFetchControl* control;
   int requests = 0;
+  int http_responses = 0;
+  int tls_failures = 0;
+  int hosts_bits = 0;
   Provider current = Provider::Count;    // Fetch* currently spending
   int spent[(int)Provider::Count] = {};  // per-provider requests this pass
   bool deferred = false;  // cap hit: retried next pass, never a failure
@@ -61,15 +85,29 @@ bool SpendSlot(Pass& p) {
   return true;
 }
 
+void TrackTls(Pass& p, const Call& c) {
+  if (p.current < (Provider)0 || p.current >= Provider::Count) return;
+  p.hosts_bits |= HostBit(p.current);
+  if (c.resp.error == HttpError::None) ++p.http_responses;
+  if (c.resp.error == HttpError::Tls) ++p.tls_failures;
+  if (!p.ctx.clock_verified) return;  // clock-driven TLS failure is not a chain break
+  const bool tls_failed = c.resp.error == HttpError::Tls;
+  const bool handshake_ok = c.resp.error == HttpError::None;
+  NoteTlsResult(p.st, p.current, tls_failed, handshake_ok);
+}
+
 Call Get(Pass& p, const char* url, const char* const* headers, size_t nh) {
   Call c;
   if (!net::HostAllowed(url)) return c;
   if (!Budget(p)) { p.deferred = true; return c; }
   if (!SpendSlot(p)) return c;
   p.requests++;
-  c.resp = p.http.get(url, headers, nh, p.ca);
+  const char* bundle = net::CaBundleForUrl(url);
+  if (!bundle) bundle = p.ca;
+  c.resp = p.http.get(url, headers, nh, bundle);
   c.transport = ClassifyHttp(c.resp);
   c.retry_after = net::ParseRetryAfter(c.resp.retry_after);
+  TrackTls(p, c);
   return c;
 }
 
@@ -80,9 +118,12 @@ Call Post(Pass& p, const char* url, const char* const* headers, size_t nh,
   if (!Budget(p)) { p.deferred = true; return c; }
   if (!SpendSlot(p)) return c;
   p.requests++;
-  c.resp = p.http.post(url, headers, nh, body, p.ca);
+  const char* bundle = net::CaBundleForUrl(url);
+  if (!bundle) bundle = p.ca;
+  c.resp = p.http.post(url, headers, nh, body, bundle);
   c.transport = ClassifyHttp(c.resp);
   c.retry_after = net::ParseRetryAfter(c.resp.retry_after);
+  TrackTls(p, c);
   return c;
 }
 
@@ -104,6 +145,11 @@ int ShiftDays(int yyyymmdd, int days) {
   return y * 10000 + m * 100 + dd;
 }
 
+bool IsDataGoKrProvider(Provider prov) {
+  return prov == Provider::KmaNow || prov == Provider::KmaForecast ||
+         prov == Provider::AirKorea || prov == Provider::FscClose;
+}
+
 void Finish(Pass& p, Provider prov, Outcome o, const Call& last, int reqs,
             int64_t base_utc = 0) {
   if (p.deferred) {  // cap hit: hold last-good, retry next pass, no failure
@@ -113,6 +159,14 @@ void Finish(Pass& p, Provider prov, Outcome o, const Call& last, int reqs,
   }
   MarkResult(p.st, prov, o, p.ctx.now_utc, p.usb, last.retry_after, p.jitter,
              base_utc);
+  // OPS-05: data.go.kr resultCode 31 keeps AuthError pacing but names the fix.
+  if (o == Outcome::AuthError && IsDataGoKrProvider(prov) && last.resp.body &&
+      codes::DataGoKrBodyExpired(last.resp.body, last.resp.body_len)) {
+    p.st.providers[(int)prov].auth_expired = true;
+#if defined(ARDUINO) && defined(KDASH_BOARD_E1001)
+    KDASH_LOG.printf("auth: provider=%d expired_key resultCode=31\n", (int)prov);
+#endif
+  }
   Log(p, prov, o, last.resp.status, reqs);
 }
 
@@ -483,7 +537,12 @@ void RunFetchPass(AppState& st, Snapshot& snap, KisSession& kis,
       default: break;  // SHT40 is read by the board adapter, not over HTTP
     }
   }
-  if (log) log->requests = p.requests;
+  if (log) {
+    log->requests = p.requests;
+    log->http_responses = p.http_responses;
+    log->tls_failures = p.tls_failures;
+    log->hosts_bits = p.hosts_bits;
+  }
   RefreshFreshness(snap, ctx);
 }
 

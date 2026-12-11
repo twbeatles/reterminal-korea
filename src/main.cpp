@@ -38,6 +38,9 @@
 #include "boot/SettingsLoader.h"
 #include "drivers/Battery.h"
 #include "drivers/ButtonDecoder.h"
+#include "drivers/CrashReport.h"
+#include "drivers/EspClockSync.h"
+#include "util/DailyStats.h"
 #include "drivers/Pcf8563_esp32.h"
 #include "drivers/Pmic.h"
 #include "drivers/Watchdog.h"
@@ -49,6 +52,7 @@
 #include "power/SleepController.h"
 #include "provision/PortalRunner.h"
 #include "storage/NvsStorage.h"
+#include "ui/FramePresenter.h"
 #include "ui/Pages.h"
 #include "util/BuildIdentity.h"
 
@@ -112,6 +116,47 @@ void LogHealth(bool usb) {
                    (int)(WiFi.status() == WL_CONNECTED));
 }
 
+// OPS-06: once-a-day summary for the soak trend analyzer (OPS-09).
+// Printed on first health tick after each KST 03:00 boundary (verified clock),
+// or every 24h of uptime when the clock is unverified.
+void LogDailyStats() {
+  static uint64_t last_stats_ms = 0;
+  static int64_t last_stats_day = -1;
+  const uint64_t now = (uint64_t)esp_timer_get_time() / 1000;
+  int64_t day = -1;
+  if (g_state.time_verified) {
+    const int64_t utc = (int64_t)time(nullptr);
+    day = (utc + 9 * 3600) / 86400;
+  }
+  const bool due = (day >= 0) ? (day != last_stats_day)
+                              : (last_stats_ms == 0 || now - last_stats_ms >= 86400000ULL);
+  if (!due) return;
+  last_stats_ms = now;
+  if (day >= 0) last_stats_day = day;
+  const stats::Counts& c = stats::Get();
+  uint32_t ok = 0, fail = 0;
+  for (int i = 0; i < (int)sched::Provider::Count; i++) {
+    ok += c.fetch_ok[i];
+    fail += c.fetch_fail[i];
+  }
+  constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  KDASH_LOG.printf("stats: uptime_days=%llu heap=%u largest=%u psram=%u "
+                   "fetch_ok=%lu fetch_fail=%lu wifi_re=%lu panel_full=%lu panel_fast=%lu "
+                   "nvs=%d crashes=%lu safe_probes=%d stack=%u ntp_stale_h=%ld\n",
+                   (unsigned long long)(now / 86400000ULL),
+                   (unsigned)heap_caps_get_free_size(caps),
+                   (unsigned)heap_caps_get_largest_free_block(caps),
+                   (unsigned)ESP.getFreePsram(),
+                   (unsigned long)ok, (unsigned long)fail,
+                   (unsigned long)c.wifi_reconnects,
+                   (unsigned long)(c.panel_full + ui::PanelFullToday()),
+                   (unsigned long)(c.panel_fast + ui::PanelFastToday()),
+                   power::NvsWritesToday(),
+                   (unsigned long)power::Crashes(), power::SafeProbes(),
+                   (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                   (long)clock::NtpStaleHours());
+}
+
 }  // namespace
 
 void setup() {
@@ -125,6 +170,9 @@ void setup() {
   power::BootTrackReset();
   KDASH_LOG.printf("reset_guard: boots=%u crashes=%u pending=%d\n",
       (unsigned)power::Boots(),(unsigned)power::Crashes(),(int)power::CyclePending());
+  crash::HandleBootCrash();  // OPS-03: summarize + erase flash coredump
+  if (crash::LastCrashText()[0])
+    KDASH_LOG.printf("crash: last=%s\n", crash::LastCrashText());
   if (!wdt::Begin()) KDASH_LOG.println("watchdog: subscription FAILED");
   g_jitter_slot = (int)(esp_random() % 1000);
   pcf::PcfInit();
@@ -191,6 +239,7 @@ void loop() {
     if (g_state.page == ui::Page::Device) g_state.redraw_requested = true;
   }
   LogHealth(usb);
+  LogDailyStats();
   net::MaintainWifi(g_state.settings, usb);
   if (usb && net::TakeWifiRedrawRequest()) g_state.redraw_requested = true;
   const uint8_t pressed = power::PressedButtons();

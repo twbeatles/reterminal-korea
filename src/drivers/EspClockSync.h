@@ -21,6 +21,9 @@ namespace clock {
 bool SyncClock(bool wifi_ready, app::AppState& state);
 // 마지막 Bootstrap 결정문(부트 로그용).
 Decision LastDecision();
+// OPS-07: hours since the last NTP notification (-1 = never this boot).
+// Verified decision is unchanged; callers only display the staleness.
+long NtpStaleHours();
 
 }  // namespace clock
 }  // namespace kdash

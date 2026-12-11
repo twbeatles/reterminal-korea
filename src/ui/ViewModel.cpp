@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "Format.h"
+#include "../app/Coordinator.h"
 #include "../domain/Freshness.h"
 #include "../domain/HolidayNames.h"
 #include "../domain/SolarTerms.h"
@@ -481,10 +482,14 @@ DevicePage BuildDevice(const app::AppState& st, int64_t now_utc,
     snprintf(p.battery, sizeof(p.battery), "배터리 %d mV%s", battery_mv,
              usb ? " (USB)" : low ? " · 부족" : "");
   // The cycle planner forces this page in these modes; say why on the panel.
+  // OPS-02: safe mode now retries automatically (1h..24h backoff); KEY0 short
+  // requests an immediate trial cycle.
   if (safe_mode)
-    snprintf(p.notice, sizeof(p.notice), "반복 오류로 안전 모드 · 갱신 중지");
+    snprintf(p.notice, sizeof(p.notice), "안전 모드 · 자동 재시도 중 · 녹색=즉시");
   else if (low)
     snprintf(p.notice, sizeof(p.notice), "배터리 부족 · 충전하면 갱신 재개");
+  else if (now_utc > 0 && !terms::CoversYear(BreakKst(now_utc).year))
+    snprintf(p.notice, sizeof(p.notice), "절기표 갱신 필요(펌웨어)");
   snprintf(p.fw, sizeof(p.fw), "FW %s", fw_version ? fw_version : "?");
   snprintf(p.charging, sizeof(p.charging), "%s", charge::Label(st.charge_state));
   p.wifi_icon = wifi_ok ? ui::IconId::Wifi : ui::IconId::WifiOff;
@@ -506,7 +511,12 @@ DevicePage BuildDevice(const app::AppState& st, int64_t now_utc,
     } else if (!app::ProviderConfigured(st.settings, pr)) {
       snprintf(out, cap, "%s · %s", kNames[i], BadgeText(Badge::NeedSetup));
     } else if (ps.auth_blocked) {
-      snprintf(out, cap, "%s · 키 확인 필요", kNames[i]);
+      if (ps.auth_expired)
+        snprintf(out, cap, "%s · 키 기한 만료(포털 연장)", kNames[i]);
+      else
+        snprintf(out, cap, "%s · 키 확인 필요", kNames[i]);
+    } else if (app::TlsNeedsFirmwareUpdate(ps)) {
+      snprintf(out, cap, "%s · 보안 실패(펌웨어 확인)", kNames[i]);
     } else if (ps.last_success_utc > 0) {
       char t[16];
       fmt::KstTime(ps.last_success_utc, now_utc, t, sizeof(t));

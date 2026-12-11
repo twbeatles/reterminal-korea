@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <atomic>
 #include <esp_sntp.h>
+#include <esp_timer.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -22,11 +23,23 @@ uint32_t g_last_ntp_attempt_ms = 0;
 bool g_attempted_ntp = false;
 bool g_rtc_seeded = false;
 uint32_t g_clock_applies = 0, g_rtc_writes = 0;
+int64_t g_last_ntp_us = 0;  // OPS-07: last successful NTP notification
+bool g_stale_logged = false;
 }  // namespace
 
 void NtpSynchronized(struct timeval* tv) {
-  if (tv && tv->tv_sec >= KDASH_BUILD_EPOCH)
+  if (tv && tv->tv_sec >= KDASH_BUILD_EPOCH) {
     g_ntp_notifications.fetch_add(1, std::memory_order_relaxed);
+    g_last_ntp_us = esp_timer_get_time();
+    g_stale_logged = false;
+  }
+}
+
+long NtpStaleHours() {
+  if (!g_last_ntp_us) return -1;  // never synchronized this boot
+  const int64_t dt = esp_timer_get_time() - g_last_ntp_us;
+  if (dt < 0) return 0;
+  return (long)(dt / 3600000000LL);
 }
 
 class EspClockPlatform : public clock::IClockPlatform {
@@ -97,6 +110,12 @@ bool SyncClock(bool wifi_ready, app::AppState& state) {
       source, (int)g_time.verified, (long long)current.tv_sec, (long)current.tv_usec,
       (unsigned long)g_clock_applies, (unsigned long)g_rtc_writes,
       (unsigned long)g_ntp_notifications.load(std::memory_order_relaxed));
+  // OPS-07: verified decision stays, but surface a stale sync (>72h).
+  const long stale_h = NtpStaleHours();
+  if (stale_h > 72 && !g_stale_logged) {
+    g_stale_logged = true;
+    KDASH_LOG.printf("time: ntp_stale hours=%ld\n", stale_h);
+  }
   return g_time.verified;
 }
 
@@ -106,4 +125,9 @@ Decision LastDecision() { return g_time; }
 }  // namespace kdash
 #else
 // Host/CI guard: RTC/NTP hardware needs the ESP32 toolchain.
+namespace kdash {
+namespace clock {
+long NtpStaleHours() { return -1; }
+}  // namespace clock
+}  // namespace kdash
 #endif

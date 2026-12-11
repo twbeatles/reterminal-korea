@@ -23,6 +23,10 @@ struct CycleInput {
   const app::AppState* st = nullptr;
   int64_t next_due_utc = INT64_MAX;
   int crashes = 0;
+  // OPS-02: safe-mode probation state (host-testable pure inputs).
+  int64_t safe_elapsed_sec = 0;  // seconds since safe-mode entry
+  int safe_probes = 0;           // completed probation attempts so far
+  bool safe_recover_request = false;  // KEY0 short in safe mode: probe now
 };
 
 struct CyclePlan {
@@ -35,7 +39,21 @@ struct CyclePlan {
   int64_t sleep_seconds = 3600;
   bool low_battery_mode = false;
   bool safe_mode = false;
+  bool probation = false;  // OPS-02: one trial cycle inside safe mode
+  int64_t safe_next_retry_sec = 0;  // seconds until the next probation
 };
+
+// OPS-02: probation backoff 1h, 2h, 4h ... capped at 24h.
+inline int64_t SafeProbeDelaySec(int probes) {
+  int64_t d = (int64_t)3600 << (probes < 0 ? 0 : (probes > 10 ? 10 : probes));
+  if (d < 3600) d = 3600;
+  if (d > 86400) d = 86400;
+  return d;
+}
+
+inline bool SafeProbeDue(int probes, int64_t elapsed_sec) {
+  return elapsed_sec >= SafeProbeDelaySec(probes);
+}
 
 inline constexpr int64_t kMaxSleepBatterySec = 6 * 3600;
 inline constexpr int64_t kMaxSleepLowSec = 24 * 3600;

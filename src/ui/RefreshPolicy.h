@@ -49,5 +49,50 @@ bool ShouldPresent(bool force, bool has_render, bool content_changed,
 
 int NoteRefreshDone(RefreshDecision d, int partials_since_full);
 
+// OPS-10: panel lifetime + 24h full-refresh guard (portable logic; the
+// device owns one static instance with RTC-backed totals in FramePresenter).
+// KST day key for the "today" counters without a calendar dependency.
+inline int64_t KstDayKey(int64_t now_utc) {
+  return (now_utc + 9 * 3600) / 86400;
+}
+
+struct PanelCounters {
+  uint32_t full_today = 0;
+  uint32_t fast_today = 0;
+  uint32_t full_total = 0;
+  uint32_t fast_total = 0;
+  int64_t last_full_utc = 0;
+  int64_t day_key = 0;
+  bool day_set = false;
+  void Note(bool full, int64_t now_utc) {
+    const int64_t day = KstDayKey(now_utc);
+    if (!day_set || day != day_key) {
+      day_key = day;
+      day_set = true;
+      full_today = fast_today = 0;
+    }
+    if (full) {
+      ++full_today;
+      ++full_total;
+      last_full_utc = now_utc;
+    } else {
+      ++fast_today;
+      ++fast_total;
+    }
+  }
+  int64_t HoursSinceFull(int64_t now_utc) const {
+    if (last_full_utc <= 0 || now_utc <= last_full_utc) return 0;
+    return (now_utc - last_full_utc) / 3600;
+  }
+  bool NeedsFull(int64_t now_utc) const {
+    return last_full_utc > 0 && (now_utc - last_full_utc) >= 24 * 3600;
+  }
+};
+
+// True when fast refresh is on but no 4-gray full happened for 24h: force Full.
+inline bool ShouldForceFull(bool fast_enabled, int64_t hours_since_full) {
+  return fast_enabled && hours_since_full >= 24;
+}
+
 }  // namespace ui
 }  // namespace kdash

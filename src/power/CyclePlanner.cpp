@@ -14,10 +14,21 @@ CyclePlan PlanCycle(const CycleInput& in) {
   }
   p.page = in.st->page;
   if (in.crashes >= 3) {
-    p.safe_mode = true;
-    p.render = true;
-    p.sleep_seconds = 6 * 3600;
-    return p;
+    const int64_t delay = SafeProbeDelaySec(in.safe_probes);
+    const bool due = in.safe_recover_request || SafeProbeDue(in.safe_probes, in.safe_elapsed_sec);
+    if (!due) {
+      p.safe_mode = true;
+      p.render = true;
+      p.sleep_seconds = 6 * 3600;
+      p.safe_next_retry_sec = delay - in.safe_elapsed_sec;
+      if (p.safe_next_retry_sec < 0) p.safe_next_retry_sec = 0;
+      return p;
+    }
+    // Probation: one normal trial cycle; success clears crashes (CycleRunner).
+    p.probation = true;
+    p.safe_mode = false;
+    p.safe_next_retry_sec = 0;
+    // Fall through to normal planning so the trial actually fetches.
   }
   // Power protection also applies to first boot and manual button actions.
   if (!in.usb && in.battery_mv >= 0 && battery::IsLowPower(in.battery_mv)) {

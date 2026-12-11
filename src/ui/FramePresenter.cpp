@@ -13,6 +13,7 @@
 #include "../boot/SerialLog.h"
 #include "../domain/Calendar.h"
 #include "../drivers/EpdPanel.h"
+#include "../util/DailyStats.h"
 #include "../drivers/Pmic.h"
 #include "Canvas.h"
 #include "Layout.h"
@@ -40,6 +41,16 @@ uint8_t* g_prev = nullptr;
 bool g_prev_valid = false;
 bool g_prev_gray = false;  // panel shows a 4-gray frame (Full), not a mono fast frame
 int g_partials = 0;
+// OPS-10: panel lifetime counters (RTC NOINIT survives deep sleep; POWERON
+// resets via the magic check in RenderSnapshot).
+RTC_NOINIT_ATTR uint32_t g_panel_full_today;
+RTC_NOINIT_ATTR uint32_t g_panel_fast_today;
+RTC_NOINIT_ATTR uint32_t g_panel_full_total;
+RTC_NOINIT_ATTR uint32_t g_panel_fast_total;
+RTC_NOINIT_ATTR int64_t g_panel_last_full_utc;
+RTC_NOINIT_ATTR int64_t g_panel_day_key;
+RTC_NOINIT_ATTR uint32_t g_panel_magic;
+constexpr uint32_t kPanelMagic = 0x504E4C31u;
 }  // namespace
 
 namespace {
@@ -88,6 +99,32 @@ bool PushFrame(bool fast_enabled, const char*& mode) {
     memcpy(g_prev, g_canvas->data(), Canvas::kBytes);
     g_prev_valid = true;
     g_prev_gray = d == RefreshDecision::Full;
+  }
+  // OPS-10: lifetime counters (KST day rollover) + daily stats.
+  {
+    const int64_t now_utc = (int64_t)time(nullptr);
+    const int64_t day = (now_utc + 9 * 3600) / 86400;
+    if (g_panel_magic != kPanelMagic) {
+      g_panel_magic = kPanelMagic;
+      g_panel_full_today = g_panel_fast_today = 0;
+      g_panel_full_total = g_panel_fast_total = 0;
+      g_panel_last_full_utc = 0;
+      g_panel_day_key = day;
+    }
+    if (day != g_panel_day_key) {
+      g_panel_day_key = day;
+      g_panel_full_today = g_panel_fast_today = 0;
+    }
+    const bool full = (d == RefreshDecision::Full);
+    if (full) {
+      ++g_panel_full_today;
+      ++g_panel_full_total;
+      g_panel_last_full_utc = now_utc;
+    } else {
+      ++g_panel_fast_today;
+      ++g_panel_fast_total;
+    }
+    stats::NotePanel(full);
   }
   return true;
 }
@@ -155,6 +192,12 @@ bool RenderSnapshot(app::AppState& state, const app::Snapshot& snap,
     return true;  // nothing visible changed (or only the clock): keep the panel as is
   }
   const uint32_t started = millis();
+  // OPS-10: fast mode still gets a 4-gray full at least every 24h.
+  if (state.settings.device.fast_refresh && g_panel_magic == kPanelMagic &&
+      g_panel_last_full_utc > 0 && now - g_panel_last_full_utc >= 24 * 3600) {
+    g_partials = kMaxPartialsBeforeFull;
+    KDASH_LOG.println("display: forced full (24h)");
+  }
   const char* mode = "full";
   const bool refreshed = PushFrame(state.settings.device.fast_refresh, mode);
   KDASH_LOG.printf("display: page=%u crc=%08lx mode=%s partials=%d elapsed_ms=%lu ok=%d\n",
@@ -213,6 +256,12 @@ void RestoreRenderState(uint32_t crc, const rtc::RenderState& render) {
 void HibernatePanel() {
   if (g_panel_started) g_panel.hibernate();
 }
+
+uint32_t PanelFullToday() { return g_panel_magic == kPanelMagic ? g_panel_full_today : 0; }
+uint32_t PanelFastToday() { return g_panel_magic == kPanelMagic ? g_panel_fast_today : 0; }
+uint32_t PanelFullTotal() { return g_panel_magic == kPanelMagic ? g_panel_full_total : 0; }
+uint32_t PanelFastTotal() { return g_panel_magic == kPanelMagic ? g_panel_fast_total : 0; }
+int64_t PanelLastFullUtc() { return g_panel_magic == kPanelMagic ? g_panel_last_full_utc : 0; }
 
 }  // namespace ui
 }  // namespace kdash

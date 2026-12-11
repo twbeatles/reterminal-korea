@@ -10,9 +10,11 @@
 #include <string.h>
 
 #include "../../include/Config.h"
+#include "../boot/SerialLog.h"
 #include "../drivers/Watchdog.h"
 #include "NetPolicy.h"
 #include "BodyReader.h"
+#include <esp_heap_caps.h>
 
 namespace kdash {
 namespace net {
@@ -93,6 +95,24 @@ HttpResponse EspHttpClient::Request(const char* method, const char* url,
   if (left <= 0) { r.error = HttpError::Timeout; return r; }
   const uint32_t timeout = (uint32_t)left < (uint32_t)kHttpTimeoutMs
                                ? (uint32_t)left : (uint32_t)kHttpTimeoutMs;
+
+  // OPS-06: internal-RAM headroom right before the TLS handshake + CA parse.
+  {
+    constexpr uint32_t kInternal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const unsigned largest = (unsigned)heap_caps_get_largest_free_block(kInternal);
+    const unsigned free = (unsigned)heap_caps_get_free_size(kInternal);
+    // Host only (no URL/query: keys must never reach the log).
+    char host[72] = {0};
+    const char* h = strstr(url, "://");
+    h = h ? h + 3 : url;
+    size_t n = 0;
+    while (h[n] && h[n] != '/' && h[n] != '?' && h[n] != '#' && n + 1 < sizeof(host)) {
+      host[n] = h[n];
+      n++;
+    }
+    host[n] = '\0';
+    KDASH_LOG.printf("tls: host=%s largest_before=%u free=%u\n", host, largest, free);
+  }
 
   NetworkClientSecure client;
   client.setCACert(ca_bundle);  // pinned roots; verification mandatory

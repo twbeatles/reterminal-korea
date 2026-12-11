@@ -161,6 +161,7 @@ class FakeHttp : public IHttpClient {
   std::vector<std::string> posts;
   std::string body_;
   std::string last_ca;
+  std::vector<std::string> cas;
 
   void On(const char* match, int status, const char* fixture) {
     for (Rule& r : rules) {
@@ -193,11 +194,13 @@ class FakeHttp : public IHttpClient {
   HttpResponse get(const char* url, const char* const*, size_t,
                    const char* ca) override {
     last_ca = ca ? ca : "";
+    cas.push_back(last_ca);
     return Serve(url);
   }
   HttpResponse post(const char* url, const char* const*, size_t,
                     const char* body, const char* ca) override {
     last_ca = ca ? ca : "";
+    cas.push_back(last_ca);
     posts.push_back(body ? body : "");
     return Serve(url);
   }
@@ -686,8 +689,16 @@ void test_fetch_pass_end_to_end(void) {
   TEST_ASSERT_EQUAL(4, log.count);
   TEST_ASSERT_EQUAL(4, log.requests);  // 1+1+1 + Friday fixing, weekends skipped
   TEST_ASSERT_EQUAL(1, http.Count("exchangeJSON"));
-  TEST_ASSERT_EQUAL_STRING(net::kCaBundlePem, http.last_ca.c_str());
   for (const std::string& u : http.urls) TEST_ASSERT_TRUE(net::HostAllowed(u.c_str()));
+  // OPS-01: each request uses its host's split bundle (smaller RAM than the
+  // combined bundle). EXIM's last request must use kCaExim.
+  TEST_ASSERT_EQUAL_STRING(net::kCaExim, http.last_ca.c_str());
+  TEST_ASSERT_EQUAL((int)http.urls.size(), (int)http.cas.size());
+  for (size_t i = 0; i < http.urls.size(); i++) {
+    const char* expect = net::CaBundleForUrl(http.urls[i].c_str());
+    TEST_ASSERT_NOT_NULL(expect);
+    TEST_ASSERT_EQUAL_STRING(expect, http.cas[i].c_str());
+  }
   // Decoding-form air key was encoded once; Encoding-form KMA key verbatim.
   TEST_ASSERT_TRUE(http.Count("serviceKey=FAKEAIRKEY%2BBBBB%3D%3D") == 1);
   TEST_ASSERT_TRUE(http.Count("serviceKey=FAKEKMAKEY%2BAAAA%3D%3D") == 2);
@@ -847,6 +858,8 @@ void test_fsc_due_gate(void) {
 #include "test_device_docs_20261116.inc"
 #include "test_fast_refresh.inc"
 #include "test_audit_20261202.inc"
+#include "test_ops_24x7.inc"
+#include "test_audit_20261211.inc"
 
 int main(int argc, char** argv) {
   (void)argc;
@@ -1018,5 +1031,19 @@ int main(int argc, char** argv) {
   RUN_TEST(test_solar_terms_cover_range);
   RUN_TEST(test_watchlist_pair_duplicates);
   RUN_TEST(test_watchlist_row_editor_allows_cross_market);
+  RUN_TEST(test_ops01_ca_bundle_selection);
+  RUN_TEST(test_ops01_tls_streak);
+  RUN_TEST(test_ops02_safe_backoff);
+  RUN_TEST(test_ops02_safe_probation_plan);
+  RUN_TEST(test_ops04_net_health_escalation);
+  RUN_TEST(test_ops03_crash_summary);
+  RUN_TEST(test_ops06_daily_stats);
+  RUN_TEST(test_ops08_ops_status);
+  RUN_TEST(test_ops10_panel_counters);
+  RUN_TEST(test_ops05_expiry_codes);
+  RUN_TEST(test_ops05_millis_wrap);
+  RUN_TEST(test_ops10_full_refresh_interval);
+  RUN_TEST(test_a1_long_connect_cycle_bounded_and_button_resumes);
+  RUN_TEST(test_a1_skipped_portal_poll_loses_no_refresh_action);
   return UNITY_END();
 }

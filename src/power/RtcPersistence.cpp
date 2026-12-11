@@ -54,6 +54,9 @@ RTC_NOINIT_ATTR uint32_t g_boots;
 RTC_NOINIT_ATTR uint32_t g_crashes;
 RTC_NOINIT_ATTR uint8_t g_cycle_pending;
 RTC_NOINIT_ATTR uint32_t g_auth_clear;  // kAuthClearMagic => clear auth blocks once at boot
+RTC_NOINIT_ATTR uint32_t g_safe_probes;  // OPS-02: failed probation trials
+RTC_NOINIT_ATTR uint32_t g_safe_enter_ms;  // OPS-02: millis at safe entry
+RTC_NOINIT_ATTR uint32_t g_safe_enter_set;  // 0/1 guard for g_safe_enter_ms
 constexpr uint32_t kAuthClearMagic = 0x4B44434Cu;
 uint32_t g_settings_fingerprint = 0;
 }  // namespace
@@ -118,12 +121,14 @@ void BootTrackReset() {
     g_guard_magic = 0x4B444247u;
     g_boots = g_crashes = g_rtc_length = 0;
     g_rtc_settings = g_auth_clear = 0;
+    g_safe_probes = g_safe_enter_ms = g_safe_enter_set = 0;
     app::ResetCalendarRetry();
     g_cycle_pending = false;
   } else if (g_cycle_pending &&
              (reset == ESP_RST_PANIC || reset == ESP_RST_INT_WDT ||
               reset == ESP_RST_TASK_WDT || reset == ESP_RST_WDT)) {
     if (g_crashes < 100) ++g_crashes;
+    if (g_crashes >= 3 && g_safe_probes < 10) ++g_safe_probes;
   }
   ++g_boots;
   g_cycle_pending = true;
@@ -131,13 +136,32 @@ void BootTrackReset() {
 
 uint32_t Boots() { return g_boots; }
 uint32_t Crashes() { return g_crashes; }
-void ClearCrashes() { g_crashes = 0; }
+void ClearCrashes() { g_crashes = 0; g_safe_enter_ms = 0; g_safe_enter_set = 0; }
 bool CyclePending() { return g_cycle_pending; }
 void SetCyclePending(bool pending) { g_cycle_pending = pending; }
+int SafeProbes() { return (int)g_safe_probes; }
+void NoteSafeProbe() { if (g_safe_probes < 10) ++g_safe_probes; }
+void ClearSafeState() { g_safe_probes = 0; g_safe_enter_ms = 0; g_safe_enter_set = 0; }
+void NoteSafeEntry(uint32_t now_ms) {
+  if (!g_safe_enter_set) { g_safe_enter_ms = now_ms; g_safe_enter_set = 1; }
+}
+uint32_t SafeEnteredMs() { return g_safe_enter_set ? g_safe_enter_ms : 0; }
+int64_t SafeElapsedSec(uint32_t now_ms) {
+  if (!g_safe_enter_set) return 0;
+  return (int64_t)((uint32_t)(now_ms - g_safe_enter_ms) / 1000u);
+}
+int NvsWritesToday() { return g_runtime.WritesToday(); }
 
 #else
 // Host/CI guard: RTC slow memory needs the ESP32 toolchain.
 // SettingsFingerprint() above stays portable for host tests.
+int SafeProbes() { return 0; }
+void NoteSafeProbe() {}
+void ClearSafeState() {}
+void NoteSafeEntry(uint32_t) {}
+uint32_t SafeEnteredMs() { return 0; }
+int64_t SafeElapsedSec(uint32_t) { return 0; }
+int NvsWritesToday() { return 0; }
 #endif
 
 }  // namespace power

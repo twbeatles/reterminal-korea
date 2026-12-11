@@ -44,6 +44,18 @@ uint32_t Crashes();
 void ClearCrashes();
 bool CyclePending();
 void SetCyclePending(bool pending);
+// OPS-02: safe-mode probation state (RTC NOINIT on device, stubs on host).
+// Probes count failed trial cycles; backoff = 1h * 2^probes capped at 24h.
+int SafeProbes();
+void NoteSafeProbe();
+void ClearSafeState();
+// Milliseconds (platform.Millis base) of safe-mode entry in this boot series.
+// Set once on entry, cleared with crashes. Host stub returns 0.
+void NoteSafeEntry(uint32_t now_ms);
+uint32_t SafeEnteredMs();
+int64_t SafeElapsedSec(uint32_t now_ms);
+// OPS-06/08: today's NVS checkpoint write count (0 when never loaded).
+int NvsWritesToday();
 
 }  // namespace power
 }  // namespace kdash

@@ -11,6 +11,7 @@
 #include "../../include/Config.h"
 #include "../domain/Types.h"
 #include "../domain/Calendar.h"
+#include "../net/NetHealth.h"
 #include "../power/PowerManager.h"
 #include "../power/ChargeProtection.h"
 #include "../power/Schedule.h"
@@ -33,6 +34,8 @@ struct ProviderStatus {
   int64_t retry_after_utc = 0;    // no attempt before this (backoff/429/quota)
   bool auth_blocked = false;      // AuthError: "키 확인 필요", retried once per kAuthRetrySec
   int64_t last_base_utc = 0;      // KMA 회차 last fetched successfully
+  int tls_consec = 0;             // OPS-01: consecutive TLS handshake failures (verified clock only)
+  bool auth_expired = false;      // OPS-05: transient, data.go.kr resultCode 31 (not persisted)
 };
 
 // 설정 포털(LAN) 표시 상태. 저장하지 않는 런타임 값. 기기 탭이 읽는다.
@@ -62,6 +65,7 @@ struct AppState {
   // transient: 마지막 조회에서 실패한 관심종목(bit i = watchlist[i]). KIS/FSC만 쓴다(SymbolBatch).
   uint8_t symbol_fail_mask[(int)sched::Provider::Count] = {};
   cal::YearTable calendars[2];  // current/next-year tables; absent remains Unknown
+  net::NetHealth net_health;  // OPS-04: transient uplink watchdog (never persisted)
 };
 
 // Is the provider configured at all (key present / feature flag on)?
@@ -83,6 +87,15 @@ int DueProviders(const AppState& st, int64_t now_utc, bool usb,
 void MarkResult(AppState& st, sched::Provider p, Outcome outcome,
                 int64_t now_utc, bool usb, int retry_after_sec,
                 int jitter_slot_ms, int64_t base_utc = 0);
+
+// OPS-01: TLS failure streak. Call on every HTTPS attempt with a verified
+// clock: tls_failed=true on HttpError::Tls, handshake_ok=true when an HTTP
+// response was received (TLS handshake succeeded). Other transport errors
+// leave the streak untouched so link flaps do not mask a chain break.
+void NoteTlsResult(AppState& st, sched::Provider p, bool tls_failed,
+                   bool handshake_ok);
+// True when the provider's TLS streak reaches the firmware-hint threshold.
+bool TlsNeedsFirmwareUpdate(const ProviderStatus& s);
 
 // Settings changed (portal save) => clear auth blocks so keys are retried.
 void ClearAuthBlocks(AppState& st);

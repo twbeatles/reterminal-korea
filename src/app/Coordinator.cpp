@@ -182,6 +182,20 @@ int DueProviders(const AppState& st, int64_t now_utc, bool usb, Provider* out,
   return n;
 }
 
+void NoteTlsResult(AppState& st, Provider p, bool tls_failed,
+                   bool handshake_ok) {
+  ProviderStatus& s = st.providers[(int)p];
+  if (tls_failed) {
+    if (s.tls_consec < 100) ++s.tls_consec;
+    return;
+  }
+  if (handshake_ok) s.tls_consec = 0;
+}
+
+bool TlsNeedsFirmwareUpdate(const ProviderStatus& s) {
+  return s.tls_consec >= 3;
+}
+
 void MarkResult(AppState& st, Provider p, Outcome outcome, int64_t now_utc,
                 bool usb, int retry_after_sec, int jitter_slot_ms,
                 int64_t base_utc) {
@@ -190,6 +204,8 @@ void MarkResult(AppState& st, Provider p, Outcome outcome, int64_t now_utc,
   s.last_outcome = outcome;
   if (outcome == Outcome::Ok) {
     s.attempts = 0;
+    s.tls_consec = 0;
+    s.auth_expired = false;
     s.retry_after_utc = 0;
     s.auth_blocked = false;  // a later success proves the key works again
     s.last_success_utc = now_utc;
@@ -231,6 +247,7 @@ void ClearAuthBlocks(AppState& st) {
   for (ProviderStatus& s : st.providers) {
     if (!s.auth_blocked) continue;  // other backoff (quota/429) stays in force
     s.auth_blocked = false;
+    s.auth_expired = false;
     s.retry_after_utc = 0;
     s.attempts = 0;
   }

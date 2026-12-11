@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Generate src/net/CaBundle.h — pinned root CAs for the allowlisted API hosts.
+"""Generate src/net/CaBundle.h — pinned root CAs per allowlisted API host.
 
 Roots are copied verbatim from the Mozilla-derived `certifi` bundle (no
 network needed). With --verify the script additionally connects to every
 allowlisted host and checks that the presented chain ends at one of the
-pinned roots (needs network; uses the OS/certifi trust store, never insecure).
+pinned roots for that host (needs network; uses the OS/certifi trust store,
+never insecure).
 
 Usage:
   python tools/gen_ca_bundle.py            # regenerate header
@@ -23,12 +24,29 @@ import sys
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 OUT = os.path.join(ROOT, "src", "net", "CaBundle.h")
 
-# host:port -> root CA common name (observed 2026-11-02 with openssl s_client)
-HOSTS = {
-    ("apis.data.go.kr", 443): "GlobalSign Root CA - R3",
-    ("oapi.koreaexim.go.kr", 443): "DigiCert Global Root G2",
-    ("openapi.koreainvestment.com", 9443): "USERTrust RSA Certification Authority",
+# host:port -> pinned root CA common names (observed 2026-11-02 with
+# openssl s_client; backups added 2026-12-11 per docs/22 OPS-01).
+# All names below were confirmed present in certifi 2026.11.20.
+HOST_BUNDLES = {
+    ("apis.data.go.kr", 443): [
+        "GlobalSign Root CA - R3",
+        "GlobalSign Root R46",
+        "GlobalSign Root E46",
+    ],
+    ("oapi.koreaexim.go.kr", 443): [
+        "DigiCert Global Root G2",
+        "DigiCert Global Root G3",
+        "DigiCert TLS RSA4096 Root G5",
+    ],
+    ("openapi.koreainvestment.com", 9443): [
+        "USERTrust RSA Certification Authority",
+        "Sectigo Public Server Authentication Root R46",
+        "USERTrust ECC Certification Authority",
+    ],
 }
+
+# Backwards-compatible alias: host -> single primary root (first entry).
+HOSTS = {k: v[0] for k, v in HOST_BUNDLES.items()}
 
 
 def load_roots():
@@ -36,7 +54,10 @@ def load_roots():
 
     pem = open(certifi.where(), encoding="utf-8").read()
     out = {}
-    for name in sorted(set(HOSTS.values())):
+    names = []
+    for roots in HOST_BUNDLES.values():
+        names.extend(roots)
+    for name in sorted(set(names)):
         m = re.search(
             r"# Issuer: [^\n]*" + re.escape(name) + r"[^\n]*\n.*?"
             r"(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)",
@@ -57,7 +78,8 @@ def fingerprint(pem: str) -> str:
 def verify(roots) -> int:
     ctx = ssl.create_default_context(cafile=None)
     bad = 0
-    for (host, port), root in HOSTS.items():
+    fps = {name: fingerprint(pem) for name, pem in roots.items()}
+    for (host, port), wanted in HOST_BUNDLES.items():
         try:
             with socket.create_connection((host, port), timeout=15) as s:
                 with ctx.wrap_socket(s, server_hostname=host) as t:
@@ -71,15 +93,26 @@ def verify(roots) -> int:
                 top_pem = ssl.DER_cert_to_PEM_cert(
                     top if isinstance(top, bytes) else top.public_bytes()
                 )
-                ok = fingerprint(top_pem) == fingerprint(roots[root])
+                top_fp = fingerprint(top_pem)
+                ok = top_fp in {fps[n] for n in wanted}
             else:
                 ok = True  # handshake verified; chain API unavailable
-            print("%-32s %-5d %s %s" % (host, port, "OK " if ok else "MISMATCH", root))
+            print("%-32s %-5d %s %s" % (host, port, "OK " if ok else "MISMATCH", ",".join(wanted)))
             bad += 0 if ok else 1
         except Exception as e:  # report, never bypass verification
             print("%-32s %-5d FAIL %s" % (host, port, e))
             bad += 1
     return bad
+
+
+def _emit_bundle(lines, const_name, names, roots):
+    lines.append("inline constexpr const char %s[] =" % const_name)
+    for name in names:
+        pem = roots[name]
+        lines.append("    // %s sha256=%s" % (name, fingerprint(pem)))
+        for row in pem.splitlines():
+            lines.append('    "%s\\n"' % row)
+    lines[-1] += ";"
 
 
 def main() -> int:
@@ -94,21 +127,55 @@ def main() -> int:
         "// mandatory; setInsecure() is forbidden). Source: certifi %s" % ver,
         "// (Mozilla CA list), generated %s." % datetime.date.today().isoformat(),
     ]
-    for (host, port), root in HOSTS.items():
-        lines.append("//   %s:%d -> %s" % (host, port, root))
+    for (host, port), names in HOST_BUNDLES.items():
+        lines.append("//   %s:%d -> %s" % (host, port, " + ".join(names)))
     lines += [
         "",
         "namespace kdash {",
         "namespace net {",
         "",
-        "inline constexpr const char kCaBundlePem[] =",
     ]
-    for name, pem in roots.items():
+    _emit_bundle(lines, "kCaDataGoKr", HOST_BUNDLES[("apis.data.go.kr", 443)], roots)
+    lines += [""]
+    _emit_bundle(lines, "kCaExim", HOST_BUNDLES[("oapi.koreaexim.go.kr", 443)], roots)
+    lines += [""]
+    _emit_bundle(lines, "kCaKis", HOST_BUNDLES[("openapi.koreainvestment.com", 9443)], roots)
+    lines += [""]
+    # Combined bundle (all hosts) for callers that do not split by host.
+    lines.append("inline constexpr const char kCaBundlePem[] =")
+    for name, pem in sorted(roots.items()):
         lines.append("    // %s sha256=%s" % (name, fingerprint(pem)))
         for row in pem.splitlines():
             lines.append('    "%s\\n"' % row)
     lines[-1] += ";"
-    lines += ["", "}  // namespace net", "}  // namespace kdash", ""]
+    lines += [
+        "",
+        "// Self-contained host matcher (no libc dependency beyond the header).",
+        "inline bool CaBundleHasToken(const char* url, const char* token) {",
+        "  if (!url || !token) return false;",
+        "  for (const char* h = url; *h; ++h) {",
+        "    const char* a = h;",
+        "    const char* b = token;",
+        "    while (*a && *b && *a == *b) { ++a; ++b; }",
+        "    if (!*b) return true;",
+        "  }",
+        "  return false;",
+        "}",
+        "",
+        "// Select the pinned bundle for a https:// URL by allowlisted host.",
+        "// Returns nullptr for non-allowlisted URLs (caller must refuse).",
+        "inline const char* CaBundleForUrl(const char* url) {",
+        "  if (!url) return nullptr;",
+        '  if (CaBundleHasToken(url, \"apis.data.go.kr\")) return kCaDataGoKr;',
+        '  if (CaBundleHasToken(url, \"oapi.koreaexim.go.kr\")) return kCaExim;',
+        '  if (CaBundleHasToken(url, \"openapi.koreainvestment.com\")) return kCaKis;',
+        "  return nullptr;",
+        "}",
+        "",
+        "}  // namespace net",
+        "}  // namespace kdash",
+        "",
+    ]
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines))
     print("wrote %s (%d roots)" % (os.path.relpath(OUT, ROOT), len(roots)))

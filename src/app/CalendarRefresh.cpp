@@ -63,7 +63,7 @@ void RefreshCalendar(AppState& state, IHttpClient& http, IStorage& storage,
     if (g_calendar_retry[i] > ctx.now_utc) continue;
     if (table.loaded && ctx.now_utc - table.fetched_utc < 28LL * 86400) continue;
     const Outcome result = holidays::FetchHolidayYear(http,
-        state.settings.providers.kma_key, net::kCaBundlePem, year + i, ctx, table);
+        state.settings.providers.kma_key, net::kCaDataGoKr, year + i, ctx, table);
     if (result == Outcome::Ok) {
       if (!cal::SaveTables(storage, state.calendars, ctx.now_utc))
 #if defined(ARDUINO) && defined(KDASH_BOARD_E1001)

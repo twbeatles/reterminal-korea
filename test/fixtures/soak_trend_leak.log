@@ -1,0 +1,28 @@
+# Synthetic fixture for --trend unit tests (not device output).
+# Leaking largest: -2500 B/h after stabilization over 6h.
+kdash boot fw=1.0.0 board=e1001 reset=5 heap=200000 psram=3000000 (no secrets logged)
+health: uptime_ms=0 heap=150000 min_heap=140000 largest=60000 psram=2900000 usb=1 wifi=1
+health: uptime_ms=1800000 heap=149000 min_heap=140000 largest=59000 psram=2900000 usb=1 wifi=1
+health: uptime_ms=3600000 heap=148000 min_heap=139000 largest=58000 psram=2900000 usb=1 wifi=1
+fetch: provider=1 outcome=OK http=200 requests=1
+fetch: provider=4 outcome=PROVIDER_ERROR http=0 requests=1
+fetch: provider=4 outcome=PROVIDER_ERROR http=0 requests=1
+fetch: provider=4 outcome=PROVIDER_ERROR http=0 requests=1
+tls: host=apis.data.go.kr largest_before=58000 free=148000
+health: uptime_ms=5400000 heap=147000 min_heap=138000 largest=57000 psram=2900000 usb=1 wifi=1
+health: uptime_ms=7200000 heap=146000 min_heap=137000 largest=56000 psram=2900000 usb=1 wifi=1
+fetch: provider=1 outcome=OK http=200 requests=1
+fetch: provider=4 outcome=PROVIDER_ERROR http=0 requests=1
+net: no_internet passes=3 action=radio_reset
+health: uptime_ms=9000000 heap=145000 min_heap=136000 largest=55000 psram=2900000 usb=1 wifi=1
+health: uptime_ms=10800000 heap=144000 min_heap=135000 largest=54000 psram=2900000 usb=1 wifi=1
+fetch: provider=1 outcome=PROVIDER_ERROR http=0 requests=1
+health: uptime_ms=12600000 heap=143000 min_heap=134000 largest=53000 psram=2900000 usb=1 wifi=1
+health: uptime_ms=14400000 heap=142000 min_heap=133000 largest=52000 psram=2900000 usb=1 wifi=1
+crash: task=loopTask pc=0x42001234 cause=6 bt=0x42001100 dump_crc=0xab
+health: uptime_ms=16200000 heap=141000 min_heap=132000 largest=51000 psram=2900000 usb=1 wifi=1
+fetch: provider=1 outcome=OK http=200 requests=1
+health: uptime_ms=18000000 heap=140000 min_heap=131000 largest=50000 psram=2900000 usb=1 wifi=1
+health: uptime_ms=19800000 heap=139000 min_heap=130000 largest=49000 psram=2900000 usb=1 wifi=1
+health: uptime_ms=21600000 heap=138000 min_heap=129000 largest=48000 psram=2900000 usb=1 wifi=1
+stats: uptime_days=0 heap=138000 largest=48000 psram=2900000 fetch_ok=3 fetch_fail=5 wifi_re=1 panel_full=5 panel_fast=2 nvs=2 crashes=1 safe_probes=0 stack=900 ntp_stale_h=80

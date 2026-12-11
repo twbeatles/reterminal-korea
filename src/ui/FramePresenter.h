@@ -30,6 +30,12 @@ rtc::RenderState RetainedRenderState();
 void RestoreRenderState(uint32_t crc, const rtc::RenderState& render);
 // 슬립 전 패널 hibernate 위임.
 void HibernatePanel();
+// OPS-10: panel lifetime counters (device RTC).
+uint32_t PanelFullToday();
+uint32_t PanelFastToday();
+uint32_t PanelFullTotal();
+uint32_t PanelFastTotal();
+int64_t PanelLastFullUtc();
 
 }  // namespace ui
 }  // namespace kdash

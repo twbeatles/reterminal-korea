@@ -19,6 +19,7 @@ class RuntimeStore {
                   bool allow_write = true);
   bool Invalidate(IStorage& storage);
   bool CheckpointFailed() const { return checkpoint_failed_; }
+  int WritesToday() const { return writes_today_; }
  private:
   bool FailCheckpoint(int64_t now) {
     checkpoint_failed_ = true;

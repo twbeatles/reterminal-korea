@@ -1,0 +1,15 @@
+{
+  "_note": "Synthetic fixture for host tests (not fetched from the network). Mozilla distrust dates checked 2026-12-11; see docs/22_24X7_OPERATIONS_HARDENING.md section 1.3 and 8.",
+  "roots": [
+    {
+      "name": "GlobalSign Root CA - R3",
+      "distrust_utc": "2027-04-15T00:00:00Z",
+      "source": "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+    },
+    {
+      "name": "USERTrust RSA Certification Authority",
+      "distrust_utc": "2027-04-15T00:00:00Z",
+      "source": "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+    }
+  ]
+}
