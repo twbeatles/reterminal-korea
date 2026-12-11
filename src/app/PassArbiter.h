@@ -7,6 +7,11 @@
 // stalls button and portal handling. The arbiter grants the pass to the first
 // trigger that fires; the rest are re-evaluated on the next pass.
 //
+// Trigger priority is the evaluation order in loop(): button > LAN portal
+// tick > auto-rotation > 30 s timer. The button block runs first every pass,
+// so a decoded event always claims a fresh pass; the rest are re-evaluated
+// on the next pass.
+//
 // Deferral is lossless: every trigger is level- or time-based. The button
 // decoder simply resumes on the next pass (it is polled every pass, never
 // from inside a cycle), the LAN tick is skipped whole (no action is consumed),
