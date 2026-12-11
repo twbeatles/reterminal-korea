@@ -40,6 +40,10 @@
 - 일부/전부 네트워크가 끊기는 상황과 clock rollover를 100회 반복하고 leak/retry storm 검사.
 - 빌드 실패해 테스트를 실행하지 못한 항목은 `NOT_RUN`으로 표시하고, CI pass 처리하지 않는다.
 
+## 검증 기록
+- 2026-12-11 5게이트 통과, 코드 수정 없음: native 180건 0실패(신규 A1 2건 포함), host pytest 214 passed·3 skipped, mutation 2건 KILLED, 스택 최대 프레임 2432/8192, `pio run -e reterminal_e1001` 성공(RAM 24.0%, Flash 60.3%).
+- ISSUE-A1 재작업용 실기 타이밍 측정은 하드웨어 부재로 미수행(이월).
+
 ## 증거 저장 규칙
 `evidence/p<N>/{build.log,test-results.xml,host-preview/*.png,uart-redacted.log,hardware-photo.jpg,api-probe-sanitized.md,summary.md}`.
 - API 키 포함 가능성이 있는 raw UART/HTTP 로그 원본을 커밋 금지.
