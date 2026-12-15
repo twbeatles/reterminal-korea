@@ -379,7 +379,7 @@ Outcome EnsureKisToken(Pass& p, Call& c) {
   KisSession& k = p.kis;
   if (k.token[0] && k.expiry_utc > p.ctx.now_utc) return Outcome::Ok;
   if (k.last_issue_attempt_utc &&
-      p.ctx.now_utc - k.last_issue_attempt_utc < 65)
+      p.ctx.now_utc - k.last_issue_attempt_utc < kKisIssueGuardSec)
     return Outcome::RateLimited;  // tokenP: 1분당 1회
   const ProviderKeys& keys = p.st.settings.providers;
   char url[128];
@@ -501,6 +501,27 @@ void Regrade(DataPoint<T>& d, int64_t ttl, const FetchContext& ctx) {
 }
 
 }  // namespace
+
+bool SeedKisIssueGuard(IStorage& storage, KisSession& kis) {
+  uint8_t raw[8] = {0};
+  size_t actual = 0;
+  if (!storage.read(kKisIssueStampKey, raw, sizeof(raw), actual) ||
+      actual != sizeof(raw))
+    return false;
+  int64_t stored = 0;
+  for (size_t i = 0; i < sizeof(raw); i++)
+    stored |= (int64_t)raw[i] << (8 * i);
+  if (stored <= 0 || stored <= kis.last_issue_attempt_utc) return false;
+  kis.last_issue_attempt_utc = stored;
+  return true;
+}
+
+void NoteKisIssueAttempt(IStorage& storage, int64_t now_utc) {
+  uint8_t raw[8];
+  for (size_t i = 0; i < sizeof(raw); i++)
+    raw[i] = (uint8_t)((now_utc >> (8 * i)) & 0xFF);
+  storage.write_atomic(kKisIssueStampKey, raw, sizeof(raw));
+}
 
 Outcome ClassifyHttp(const HttpResponse& r) {
   switch (r.error) {

@@ -1,5 +1,9 @@
 # 12. 요구사항 커버리지와 남은 갭
 
+## 2026-12-15 KIS 발급 가드 NVS 영속
+
+- 빠른 EN 리셋 재부팅에서 KIS 토큰 재발급이 서버 1분 제한(EGW00133, HTTP 403)에 걸린 실기 로그를 재현·수정했다. POWERON 리셋은 RTC 세션을 파기하므로 발급 시도 시각만 NVS 키 `kis.issue`에 보관하고 부팅 시 가드에 심는다. 토큰 자체는 영속화하지 않는다. [ADR 0041](adr/0041-kis-issue-guard-nvs-stamp.md), Native 182/182·Host 214 passed·펌웨어 2환경 빌드·비밀 스캔 PASS. 실기 플래싱·부팅 검증은 [증거](../evidence/kis-issue-guard-2026-12-15/summary.md)를 따른다.
+
 ## 2026-11-16 기기 공식 문서 재조사
 
 - [감사 문서](21_DEVICE_DOCUMENT_AUDIT_2026-11-16.md), [ADR 0032](adr/0032-device-document-audit.md). 부분 갱신 누적 상한 5회(패널 제조사 권장), 배터리 측정 대기 10ms, 동작온도(0–40°C) 밖 UART 경고, 공식 저장소 드리프트 점검 도구를 추가했다. Host·Build만 확인했다([증거](../evidence/device-docs-audit-2026-11-16/summary.md)).

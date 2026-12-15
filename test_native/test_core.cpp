@@ -860,6 +860,7 @@ void test_fsc_due_gate(void) {
 #include "test_audit_20261202.inc"
 #include "test_ops_24x7.inc"
 #include "test_audit_20261211.inc"
+#include "test_kis_issue_guard.inc"
 
 int main(int argc, char** argv) {
   (void)argc;
@@ -1045,5 +1046,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_ops10_full_refresh_interval);
   RUN_TEST(test_a1_long_connect_cycle_bounded_and_button_resumes);
   RUN_TEST(test_a1_skipped_portal_poll_loses_no_refresh_action);
+  RUN_TEST(test_kis_fast_reboot_does_not_reissue_within_guard);
+  RUN_TEST(test_kis_issue_stamp_roundtrip_and_rejects_garbage);
   return UNITY_END();
 }

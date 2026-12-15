@@ -191,6 +191,10 @@ void setup() {
   g_state.charge_state = pmic::MaintainCharge(g_state.settings.device.charge_protect);
   g_state.page =(ui::Page)g_state.settings.display_page;
   power::RestoreRuntime(g_nvs, g_state, g_snap, g_kis);
+  // POWERON resets wipe the RAM/RTC KIS session; reseed the tokenP per-minute
+  // guard from NVS before the first pass (values only, never secrets).
+  if (app::SeedKisIssueGuard(g_nvs, g_kis))
+    KDASH_LOG.println("kis: issue guard seeded from nvs");
   KDASH_LOG.printf("config: source=%s\n", boot::ConfigSource());
   KDASH_LOG.printf("restore: kis_quotes=%d kospi=%d fx=%d\n",
                    (int)(g_snap.has_kis[0] || g_snap.has_kis[1] || g_snap.has_kis[2] || g_snap.has_kis[3]),

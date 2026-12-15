@@ -101,8 +101,13 @@ void RunCycle(power::CycleWake reason, ButtonEvent event, AppState& state,
   if (need_network && wifi && ctx.clock_verified && http && http->ready() && budget.CanRequest()) {
     http->SetDeadline(cycle_start + kCycleWorkMs);
     app::PassLog log;
+    const int64_t kis_issue_before = kis.last_issue_attempt_utc;
     app::RunFetchPass(state, snap, kis, *http, net::kCaBundlePem,
                       ctx, usb, jitter_slot, &log, &budget, plan.force_refresh);
+    // The RAM/RTC session is wiped by POWERON resets; mirror the attempt
+    // timestamp to NVS so the tokenP per-minute guard survives reboots.
+    if (kis.last_issue_attempt_utc != kis_issue_before)
+      app::NoteKisIssueAttempt(storage, kis.last_issue_attempt_utc);
     platform.LogPass(log, snap);
     for (int i = 0; i < log.count; i++)
       stats::NoteFetch(log.entries[i].provider,

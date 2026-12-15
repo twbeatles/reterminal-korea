@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "../../include/IHttpClient.h"
+#include "../../include/IStorage.h"
 #include "../providers/ProviderJson.h"
 #include "Coordinator.h"
 
@@ -54,8 +55,26 @@ inline constexpr size_t kKisTokenCap = 1024;
 struct KisSession {
   char token[kKisTokenCap] = {0};
   int64_t expiry_utc = 0;
+  // Set if and only if a tokenP request was actually sent (never on a
+  // guarded/deferred attempt). Mirrored to NVS by NoteKisIssueAttempt so the
+  // per-minute guard below survives POWERON reboots, which wipe RAM/RTC.
   int64_t last_issue_attempt_utc = 0;
 };
+
+// Server-side tokenP issuance limit window. The in-memory guard alone cannot
+// cover POWERON reboots (RAM/RTC session wiped), hence the NVS stamp.
+inline constexpr int64_t kKisIssueGuardSec = 65;
+// NVS key holding the last tokenP *attempt* timestamp (8-byte little-endian
+// UTC epoch seconds, not a secret). The token itself is never persisted.
+// A stale stamp only ever delays issuance by the guard window, so settings
+// changes and factory resets intentionally leave this key alone.
+inline constexpr char kKisIssueStampKey[] = "kis.issue";
+// Merges the NVS-kept attempt timestamp into the session (keeps the newer of
+// the two; ignores missing/short/non-positive records). Returns true when the
+// session value was raised from NVS.
+bool SeedKisIssueGuard(IStorage& storage, KisSession& kis);
+// Records an issuance attempt that was actually sent.
+void NoteKisIssueAttempt(IStorage& storage, int64_t now_utc);
 
 struct PassEntry {
   sched::Provider provider;
