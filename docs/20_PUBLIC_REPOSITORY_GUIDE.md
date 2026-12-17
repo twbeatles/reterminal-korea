@@ -30,6 +30,8 @@ python -m pytest host/tests -q
 pio run -e reterminal_e1001
 # clean committed checkout에서만 실행한다. 기기에 flash하지 않는다.
 python scripts/package_release.py --version 1.0.0
+# 기존 번들이 최신 커밋과 어긋나면 플래싱 전에 거부된다(ISSUE-001 재발 방지).
+python scripts/package_release.py --version 1.0.0 --verify
 ```
 
 인덱스 검사는 비밀 파일 경로, 패턴, 외부 헤더에 있는 실제 로컬 키·SSID의 바이트와 URL 변형을 점검한다. `--history`는 reachable Git blob과 작성자·커미터 이메일도 점검한다. 값은 출력하지 않는다. 합성 검출기 테스트 데이터 예외는 검토한 정확한 blob에만 적용하고 실제 로컬 값은 예외 없이 거부한다. 알려지지 않은 비밀, 이미지 내용·OCR, unreachable object, 외부 첨부물까지 안전하다는 증명은 아니다. 공유할 이미지와 Markdown의 개인 위치·기기 정보는 사람이 검토한다.

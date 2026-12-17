@@ -1048,5 +1048,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_a1_skipped_portal_poll_loses_no_refresh_action);
   RUN_TEST(test_kis_fast_reboot_does_not_reissue_within_guard);
   RUN_TEST(test_kis_issue_stamp_roundtrip_and_rejects_garbage);
+  RUN_TEST(test_kis_token_1min_rejection_is_rate_limited_and_seeds_guard);
   return UNITY_END();
 }

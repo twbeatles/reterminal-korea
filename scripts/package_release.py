@@ -150,6 +150,41 @@ def inspect_images(root, version, environ=None):
     return images
 
 
+def verify_release(root, version, runner=run):
+    """Fail closed unless the packaged bundle matches the current HEAD.
+
+    Catches stale bundles (ISSUE-001): a dist directory left over from an
+    older commit must never be flashed as if it were current. Only names and
+    hashes are compared; no image content is echoed.
+    """
+    root = Path(root)
+    if not VERSION.fullmatch(version):
+        raise ReleaseError("version must be X.Y.Z")
+    target = root / "dist" / ("e1001-" + version)
+    try:
+        meta = json.loads((target / "version.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ReleaseError("release bundle is missing or unreadable")
+    rev = runner(["git", "rev-parse", "--verify", "HEAD"], root)
+    if rev.returncode or not re.fullmatch(r"[0-9a-fA-F]{40,64}", rev.stdout.strip()):
+        raise ReleaseError("a committed source revision is required")
+    if meta.get("git_sha") != rev.stdout.strip():
+        raise ReleaseError("release bundle predates the current source revision")
+    digests = meta.get("sha256")
+    if not isinstance(digests, dict) or set(digests) != set(ARTIFACTS):
+        raise ReleaseError("release manifest is incomplete")
+    for name in ARTIFACTS:
+        try:
+            blob = (target / name).read_bytes()
+        except OSError:
+            raise ReleaseError("release artifact is missing: " + name)
+        if not isinstance(digests.get(name), str) or hashlib.sha256(
+            blob
+        ).hexdigest() != digests[name]:
+            raise ReleaseError("release artifact changed: " + name)
+    return target
+
+
 def package(root, version, build=True, runner=run, environ=None):
     root = Path(root)
     if not VERSION.fullmatch(version):
@@ -218,9 +253,17 @@ def main(argv=None):
         action="store_true",
         help="compatibility flag; build is already the default",
     )
+    ap.add_argument(
+        "--verify",
+        action="store_true",
+        help="verify the existing bundle against HEAD instead of packaging",
+    )
     args = ap.parse_args(argv)
     try:
-        target = package(ROOT, args.version)
+        if args.verify:
+            target = verify_release(ROOT, args.version)
+        else:
+            target = package(ROOT, args.version)
     except ReleaseError as exc:
         # ReleaseError messages are fixed diagnostics defined in this module.
         print("REFUSED: " + str(exc), file=sys.stderr)
@@ -231,7 +274,11 @@ def main(argv=None):
             "REFUSED: release preflight/build/artifact checks failed", file=sys.stderr
         )
         return 1
-    print("packaged " + target.name + " (hardware verification pending)")
+    print(
+        ("verified " if args.verify else "packaged ")
+        + target.name
+        + " (hardware verification pending)"
+    )
     return 0
 
 

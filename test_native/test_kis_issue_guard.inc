@@ -93,3 +93,48 @@ void test_kis_issue_stamp_roundtrip_and_rejects_garbage() {
   TEST_ASSERT_TRUE(app::SeedKisIssueGuard(storage, fresh));
   TEST_ASSERT_EQUAL_INT64(t, fresh.last_issue_attempt_utc);
 }
+
+void test_kis_token_1min_rejection_is_rate_limited_and_seeds_guard() {
+  // EGW00133 end-to-end: the server answers tokenP with 403 "1분당 1회".
+  // It must be RateLimited (never AuthError/auth_blocked), no quote may be
+  // attempted, and the *sent* attempt must still seed the reboot guard —
+  // the server counts it toward the per-minute window either way.
+  const int64_t t1 = Kst("2026-11-02 10:00");
+  app::AppState st1;
+  SetupKisGuardState(st1, 1);
+  app::Snapshot snap1;
+  app::KisSession kis1;
+  FakeHttp http1;
+  http1.On("oauth2/tokenP", 403, "kis_token_1min.json");
+  http1.On("inquire-price", 200, "kis_ok.json");
+  app::PassLog log1;
+  FetchContext ctx1 = Ctx("2026-11-02 10:00");
+  app::RunFetchPass(st1, snap1, kis1, http1, net::kCaBundlePem, ctx1, true, 0, &log1);
+  TEST_ASSERT_EQUAL(1, http1.Count("oauth2/tokenP"));
+  TEST_ASSERT_EQUAL(0, http1.Count("inquire-price"));
+  TEST_ASSERT_EQUAL('\0', kis1.token[0]);
+  TEST_ASSERT_EQUAL_INT64(t1, kis1.last_issue_attempt_utc);
+  const auto& ps = st1.providers[(int)Provider::KisPrice];
+  TEST_ASSERT_EQUAL((int)Outcome::RateLimited, (int)ps.last_outcome);
+  TEST_ASSERT_FALSE(ps.auth_blocked);
+  TEST_ASSERT_TRUE(ps.retry_after_utc > t1);
+  TEST_ASSERT_FALSE(snap1.has_kis[0]);
+
+  // A reboot 30s later must still suppress the next tokenP request.
+  FakeStorage storage;
+  app::NoteKisIssueAttempt(storage, kis1.last_issue_attempt_utc);
+  app::AppState st2;
+  SetupKisGuardState(st2, 1);
+  app::Snapshot snap2;
+  app::KisSession kis2;
+  TEST_ASSERT_TRUE(app::SeedKisIssueGuard(storage, kis2));
+  FakeHttp http2;
+  http2.On("oauth2/tokenP", 200, "kis_token_ok.json");
+  http2.On("inquire-price", 200, "kis_ok.json");
+  FetchContext ctx2 = Ctx("2026-11-02 10:00");
+  ctx2.now_utc += 30;
+  ctx2.fetched_utc += 30;
+  app::PassLog log2;
+  app::RunFetchPass(st2, snap2, kis2, http2, net::kCaBundlePem, ctx2, true, 0, &log2);
+  TEST_ASSERT_EQUAL(0, http2.Count("oauth2/tokenP"));
+}

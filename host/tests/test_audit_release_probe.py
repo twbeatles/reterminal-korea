@@ -163,6 +163,37 @@ def test_release_build_and_all_images_hashes(tmp_path):
     assert len((result / "SHA256SUMS").read_text().splitlines()) == 3
 
 
+def test_verify_release_accepts_current_bundle(tmp_path):
+    checkout(tmp_path)
+    result = release.package(tmp_path, "0.3.0", build=False, runner=git_ok, environ={})
+    assert release.verify_release(tmp_path, "0.3.0", runner=git_ok) == result
+
+
+def test_verify_release_rejects_stale_bundle(tmp_path):
+    checkout(tmp_path)
+    release.package(tmp_path, "0.3.0", build=False, runner=git_ok, environ={})
+
+    def newer_head(args, root):
+        return subprocess.CompletedProcess(args, 0, "b" * 40, "")
+
+    with pytest.raises(release.ReleaseError, match="predates"):
+        release.verify_release(tmp_path, "0.3.0", runner=newer_head)
+
+
+@pytest.mark.parametrize("fault", ["tampered", "missing-manifest", "missing-artifact"])
+def test_verify_release_rejects_altered_bundle(tmp_path, fault):
+    checkout(tmp_path)
+    result = release.package(tmp_path, "0.3.0", build=False, runner=git_ok, environ={})
+    if fault == "tampered":
+        (result / "firmware.bin").write_bytes(b"\xe9\x00altered")
+    elif fault == "missing-manifest":
+        (result / "version.json").unlink()
+    else:
+        (result / "bootloader.bin").unlink()
+    with pytest.raises(release.ReleaseError):
+        release.verify_release(tmp_path, "0.3.0", runner=git_ok)
+
+
 def test_probe_dry_run_and_no_keys_never_call_network(tmp_path, capsys):
     def forbidden(_):
         pytest.fail("network must not be reached")
